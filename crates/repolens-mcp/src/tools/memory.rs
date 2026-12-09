@@ -285,9 +285,9 @@ pub fn handle_recall_longterm(
 fn forget_matches(
     graph: &MemoryGraph,
     id: Option<&str>,
-    query: Option<&str>,
+    query: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    if let Some(id) = id.filter(|s| !s.trim().is_empty()) {
+    if let Some(id) = id {
         return match memory_ops::find_by_id(graph, id) {
             Ok(n) => Ok(n
                 .into_iter()
@@ -308,7 +308,7 @@ fn forget_matches(
         };
     }
 
-    let query_tokens = tokenize(query.unwrap_or(""));
+    let query_tokens = tokenize(query);
     let mut scored: Vec<(&MemoryNode, f64)> = graph
         .nodes
         .iter()
@@ -331,12 +331,13 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
 
     // Require either id or query; treat an empty/whitespace query as missing
     // so callers don't silently get a zero-match response.
-    let has_id = params.id.as_deref().is_some_and(|s| !s.trim().is_empty());
-    let has_query = params
-        .query
+    let id = params
+        .id
         .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if !has_id && !has_query {
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let query = params.query.as_deref().unwrap_or_default().trim();
+    if id.is_none() && query.is_empty() {
         info!(elapsed_ms = %start.elapsed().as_millis(), "forget_insight: missing id or query");
         return err_json("Either 'id' or 'query' must be provided and non-empty");
     }
@@ -353,7 +354,7 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
             return err_json(&format!("Failed to load memory graph: {e}"));
         }
     };
-    let matches = match forget_matches(&graph, params.id.as_deref(), params.query.as_deref()) {
+    let matches = match forget_matches(&graph, id, query) {
         Ok(m) => m,
         Err(e) => return err_json(&e),
     };
@@ -397,7 +398,7 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
                 return err_json(&format!("Failed to load memory graph: {e}"));
             }
         };
-        let m = match forget_matches(g.graph(), params.id.as_deref(), params.query.as_deref()) {
+        let m = match forget_matches(g.graph(), id, query) {
             Ok(m) => m,
             Err(e) => return err_json(&e),
         };
@@ -422,18 +423,28 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
         removed_count = removed_ids.len(),
         "forget_insight: exit"
     );
+    let mut data = serde_json::json!({
+        "removedCount": removed_ids.len(),
+        "removedIds": removed_ids,
+    });
+    if removed_ids.is_empty() {
+        let message = match id {
+            Some(id) => format!("No memory with id {id}. Nothing was deleted."),
+            None => format!("No memories matched query '{query}'. Nothing was deleted."),
+        };
+        data["status"] = "not_found".into();
+        data["message"] = message.into();
+    } else {
+        data["status"] = "deleted".into();
+    }
     ok_epistemic(
         KnowledgeLayerField::Single(KnowledgeLayer::Interpretation),
         EpistemicConfidence::Variable,
         ProvenanceField::Single(Provenance::MemoryStore {
             source: "memory.json".into(),
-            node_ids: removed_ids.clone(),
+            node_ids: removed_ids,
         }),
-        serde_json::json!({
-            "status": "deleted",
-            "removedCount": removed_ids.len(),
-            "removedIds": removed_ids,
-        }),
+        data,
     )
 }
 
