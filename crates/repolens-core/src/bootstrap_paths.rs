@@ -124,14 +124,10 @@ impl BootstrapPathGuard {
 
         self.assert_path_stays_within_repo(path)?;
 
-        if self
+        Ok(!self
             .matcher
             .matched_path_or_any_parents(path, false)
-            .is_ignore()
-        {
-            return Ok(false);
-        }
-        Ok(true)
+            .is_ignore())
     }
 
     fn assert_path_stays_within_repo(&self, repo_rel: &Path) -> Result<()> {
