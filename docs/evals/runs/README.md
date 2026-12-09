@@ -43,6 +43,7 @@ meant to be discarded by the author after the archive is written — the
 
 | Snapshot | Subject | HEAD | Note |
 |---|---|---|---|
+| [MCP forget zero-result check](2026-12-09-mcp-forget-zero.md) | Confirmed ID and query misses | `fab35b3` | Guided engineering dogfood with a pre-fix contract, wire regression and controlled lock recheck. |
 | [`round-6-validate-plan-shipped`](round-6-validate-plan-shipped.md) | `repolens validate-plan` (Round 6) | `ea81e81` | Six-check verdict against the user-spec verification bar; coverage gap (VP004) tracked separately. |
 | [`tranche1-surfaces-blind-instrumentation-v1`](tranche1-surfaces-blind-instrumentation-v1.md) | Tranche-1 MCP surfaces (PRs #105-#107) | `83c064e` | Blind impact-trace run via isolated workspace. `limit` consumed + edge disclosure shaped calibrated language; line anchors unused on this task type; **new friction bug: `mcp-call.sh` hard-fails outside a git worktree** (agent hand-rolled a STDIO driver to reach MCP at all). Instrumentation, no pass/fail. |
 

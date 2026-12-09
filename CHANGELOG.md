@@ -24,7 +24,7 @@ These are fixes from dogfooding RepoLens on real repositories. The version in `C
 
 ### Fixed
 
-- **MCP `forget_insight`** returns `not_found` with a selector-specific message, `removedCount: 0` and `removedIds: []` when a confirmed request removes no memories. A successful removal returns `deleted`.
+- **MCP `forget_insight`** returns `not_found` with a selector-specific message, `removedCount: 0` and `removedIds: []` when a confirmed ID or query has no final matches. A successful removal returns `deleted`.
 - **Scan data loss:** if two `repolens scan` runs started in the same second, every stored file could be emptied until a `scan --full`. Each scan now gets its own pack folder, and an incremental scan never writes into the pack it builds on. (#60)
 - **Memory data loss:** a `memory.json` that couldn't be parsed, for example one written by a newer version, was treated as empty and then overwritten on the next save. RepoLens now reports an error naming the file and leaves the file unchanged. (#60)
 - **Incremental scan:** changes staged in git (`git mv`, `git rm`) and edits that were later undone are now picked up, so memory grounding no longer stays stale after a rename. (#30)
