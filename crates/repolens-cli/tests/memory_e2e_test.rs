@@ -88,8 +88,7 @@ impl Mcp {
         }
     }
 
-    /// Call a tool and return the envelope's `data` object.
-    fn call(&mut self, tool: &str, args: serde_json::Value) -> serde_json::Value {
+    fn call_envelope(&mut self, tool: &str, args: serde_json::Value) -> serde_json::Value {
         let resp = self.request(
             "tools/call",
             serde_json::json!({"name": tool, "arguments": args}),
@@ -97,7 +96,12 @@ impl Mcp {
         assert!(resp.get("error").is_none(), "JSON-RPC error: {resp}");
         assert_ne!(resp["result"]["isError"], serde_json::json!(true), "{resp}");
         let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// Call a tool and return the envelope's `data` object.
+    fn call(&mut self, tool: &str, args: serde_json::Value) -> serde_json::Value {
+        let v = self.call_envelope(tool, args);
         v.get("data").cloned().unwrap_or(v)
     }
 
@@ -238,6 +242,55 @@ fn grounding_contradicted_on_deleted_anchor_and_forget_removes() {
     assert_eq!(r.len(), 2);
     let raw = fs::read_to_string(root.join(".repolens/memory/memory.json")).unwrap();
     assert!(!raw.contains(&style), "forgotten id still in memory.json");
+}
+
+#[test]
+fn forget_reports_confirmed_misses_without_writing() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_repo(root);
+    let mut mcp = Mcp::start(root, None);
+
+    let dry = mcp.call("forget_insight", json!({"query": "quasar"}));
+    assert_eq!(dry, json!({"status": "dry_run", "matches": []}));
+    assert!(!root.join(".repolens").exists());
+
+    mcp.memorize("sample note", &[]);
+    let store = root.join(".repolens/memory");
+    let graph = store.join("memory.json");
+    let before = fs::read(&graph).unwrap();
+    // An initial miss must not acquire the lock, even with a populated store.
+    let lock = store.join("memory.lock");
+    fs::remove_file(&lock).unwrap();
+
+    for (args, message) in [
+        (
+            json!({"id": "absent-id", "query": "sample", "confirm": true}),
+            "No memory with id absent-id. Nothing was deleted.",
+        ),
+        (
+            json!({"id": "  ", "query": "quasar", "confirm": true}),
+            "No memories matched query 'quasar'. Nothing was deleted.",
+        ),
+    ] {
+        let result = mcp.call_envelope("forget_insight", args);
+        let data = &result["data"];
+        assert_eq!(data["status"], "not_found");
+        assert_eq!(data["message"], message);
+        assert_eq!(data["removedCount"], 0);
+        assert_eq!(data["removedIds"], json!([]));
+        assert_eq!(result["knowledgeLayer"], "interpretation");
+        assert_eq!(result["confidence"], "variable");
+        assert_eq!(result["evidenceGrade"], "unaudited");
+        assert_eq!(
+            result["provenance"],
+            json!({"type": "memoryStore", "source": "memory.json"})
+        );
+        assert_eq!(fs::read(&graph).unwrap(), before);
+        assert!(!lock.exists());
+    }
 }
 
 /// FAILS today. The README says memory is "grounded against the current pack"
