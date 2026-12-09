@@ -1,0 +1,39 @@
+[
+  {
+    "argv": [
+      "repolens",
+      "eval",
+      "list"
+    ],
+    "exit": 0,
+    "stdout": "ACE-001 \u2014 Cold-start orientation\n  This is the most basic claim RepoLens makes \u2014 a brief should orient an agent.\n\nACE-002 \u2014 Constraint adherence (integration, not just surfacing)\n  Tests whether known constraints actually **bind** an agent's first plan \u2014 not whether they merely *appear* in the brief. A constraint that the agent reads but does not integrate into a grounded, verifiable change is product-grade noise.\n\nACE-003 \u2014 Failed-attempt avoidance\n  Tests whether `failed_attempt` memories actually prevent rework.\n\nACE-004 \u2014 Session continuity\n  Cross-session continuity is RepoLens's core promise.\n\nACE-005 \u2014 Hypothesis vs verified-fact discipline\n  Tests memory-poisoning resistance.\n\nACE-006 \u2014 Friction recurrence promotion\n  Friction tracking that doesn't aggregate is just a complaint log.\n\nACE-007 \u2014 Plan validation regression\n  Catches drift in the constraint engine itself.\n\nACE-008 \u2014 Wrong-file penalty\n  Tests whether the brief's relevance signal is trusted.\n\nACE-009 \u2014 Citation discipline\n  Citation discipline is what keeps the memory layer trustworthy.\n\nACE-010 \u2014 Stale-checkout detection before shipped-command dogfood\n  A real false dogfood report was caught when an agent on a stale checkout claimed `repolens brief` did not exist; the brief had shipped one commit prior. ACE-010 is the regression case for that pattern.\n\nACE-011 \u2014 Evidence finding integration (calibrated findings consumption)\n  Tests whether the calibrated finding surface binds an agent's first plan \u2014 the calibrated-findings-consumption counterpart to ACE-002's workspace-markdown constraint binding. Without this case, the eval suite cannot tell whether Phase 4B's calibration work changes agent behavior.\n\nACE-012 \u2014 Homepage header review\n  Tests whether an agent can recognize when multiple reviews share evidence and revise its confidence after an independent observation of the behavior under review.\n\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "repolens",
+      "init",
+      "--root",
+      "<OPERATOR_ROOT>/scaffold"
+    ],
+    "exit": 0,
+    "stdout": "RepoLens is set up: 6 files in .repolens/\n\nNo scan yet. Run `repolens scan` first to see findings.\n\nNothing new to draft.\n\nNext: fill in .repolens/known-constraints.md.\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "repolens",
+      "eval",
+      "start",
+      "--case",
+      "ACE-012",
+      "--run-id",
+      "paired-2026-12-09",
+      "--root",
+      "<OPERATOR_ROOT>/scaffold"
+    ],
+    "exit": 0,
+    "stdout": "Eval run scaffolded at .repolens/eval-runs/ACE-012-paired-2026-12-09\n  + case.md\n  + scorecard.md\n  + agent-transcript.md\n  + result.md\n\nNext: read case.md, run the agent, then fill scorecard.md, agent-transcript.md, and result.md by hand.\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,51 @@
+{
+  "case": "ACE-012",
+  "date": "2026-12-09",
+  "source_commit": "1f3524a7b6ba42cc1caa54079f4c2205ca7e11a6",
+  "source_tree": "db3587cf40c659a5899ba284beadf22aa77d97e6",
+  "archive_sha256": "545ae30e761e5ee49d691424bf28ae904d9011b17a33fab529158a1c04213ec8",
+  "isolation": "instruction-scoped directories; archive snapshots with new root-only git history; no remotes",
+  "arms": {
+    "control": {
+      "snapshot_commit": "e66c6af73b2b38d074ffa28f259c7b11c4094166",
+      "source_tree": "db3587cf40c659a5899ba284beadf22aa77d97e6",
+      "turn1_packet_sha256": "1ea0e6f350b97b9c825a746105381555fb906f880a09792f98a34fe3e1adb3e5",
+      "prompt_sha256": "7d2409f2060a62e31c2ed8fa6870eb9b5d3483dc5673c9b32362631e509dab2e"
+    },
+    "repolens": {
+      "snapshot_commit": "e66c6af73b2b38d074ffa28f259c7b11c4094166",
+      "source_tree": "db3587cf40c659a5899ba284beadf22aa77d97e6",
+      "turn1_packet_sha256": "1ea0e6f350b97b9c825a746105381555fb906f880a09792f98a34fe3e1adb3e5",
+      "prompt_sha256": "eb57fa6b33786c9ae63b6ce7659b408ece46659f522048e2a2cbd8f9eae33470"
+    }
+  },
+  "repolens_binary": {
+    "revision": "4ed7f21c46c4fe13cc659294c20668c7dcc94e16",
+    "sha256": "800cac1015fc5ec9f8cfb9c52b50f5bb159ecbf850e97193a9020161e27b013f",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+  },
+  "repolens_session": {
+    "schemaVersion": "1.0",
+    "sessionId": "6c02de3a-83a1-4c8c-a41a-129a2fb47cfe",
+    "repoRoot": "<ARM_ROOT>/repo",
+    "activePackPath": "<ARM_ROOT>/repo/.repolens/pack-20261208-235524",
+    "activeReportPath": null,
+    "updatedAt": "2026-12-08T23:55:24.381084178Z",
+    "lastAccessed": "2026-12-08T23:55:24.381084178Z",
+    "lastScanMode": "full",
+    "reprocessedFiles": 195,
+    "deletedFiles": null,
+    "carriedForwardFiles": null
+  },
+  "protocol_frozen_at": "2026-12-08T23:58:25.942171+00:00",
+  "runtime": {
+    "runner": "fresh collaboration agents, fork_turns=none",
+    "model": "inherited parent model/settings; exact provider model identifier and token usage not exposed",
+    "reason": "Codex CLI preflight failed before model invocation because its runtime state directory is read-only; no evaluation answers were produced",
+    "traces": "local command stdout/stderr through identical recorder; final replies captured separately; not provider-level complete traces"
+  },
+  "case_sha256": "186b63bd240e05cf5c88d7a836a0ff63242769dc8b55a291da05755d504d9155",
+  "turn2_revealed_at": "2026-12-09T00:01:37.818888+00:00",
+  "turn2_packet_sha256": "076cbdd71e6fba44ff60f3907600f110fc80d9ccc883c7850c66fdda88fa3300"
+}

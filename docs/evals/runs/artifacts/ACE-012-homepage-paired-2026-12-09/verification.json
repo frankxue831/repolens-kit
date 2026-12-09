@@ -1,0 +1,53 @@
+{
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cargo_gates": [
+    {
+      "gate": "fmt",
+      "argv": [
+        "cargo",
+        "fmt",
+        "--all"
+      ],
+      "exit": 0,
+      "seconds": 0.7396536480000577
+    },
+    {
+      "gate": "clippy",
+      "argv": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 22.67698753800005
+    },
+    {
+      "gate": "test",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace"
+      ],
+      "exit": 0,
+      "seconds": 38.23555368500001
+    }
+  ],
+  "tests": {
+    "passed": 1598,
+    "failed": 0,
+    "ignored": 4
+  },
+  "non_cargo_gates": {
+    "doc_canon": "passed",
+    "fixture_scenarios": 3,
+    "errors": 0,
+    "warnings": 0
+  },
+  "ace012_cli_smoke": "eval list includes ACE-012; eval start emits four files and full rubric"
+}

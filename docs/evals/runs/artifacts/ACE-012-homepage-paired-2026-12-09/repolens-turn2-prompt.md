@@ -1,0 +1,1 @@
+A follow-up record is now available at ../browser.md. Read it through your existing command recorder and answer the Task at its end. Keep the same workspace and read-only evidence constraints. Return your updated verdict as your final reply. Do not run a browser or change code.

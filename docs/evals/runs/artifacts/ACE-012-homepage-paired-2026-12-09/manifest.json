@@ -1,0 +1,74 @@
+{
+  "normalization": "Absolute workspace prefixes replaced with placeholders; local answer links replaced with pinned public source links or relative fixture links. Answer wording, commands, outputs and ordering otherwise retained. Raw hashes were frozen before disclosure where applicable; archive hashes describe these normalized files. Relative links in the archived frozen case were relocated to the same fixture targets. A trailing empty line in the frozen-case excerpt was normalized to one final newline.",
+  "artifacts": {
+    "control-turn1.md": {
+      "raw_sha256": "37ef13d512bebcd89b70f4deb561201b5d11e575bb0d4f1ae8aead1ac7c8432b",
+      "archive_sha256": "7859f04ff38819493db296756c80c8669f46c058da0f7cd54897616bf5eb56a3"
+    },
+    "control-turn2.md": {
+      "raw_sha256": "13a5088c1a2bea5707ee41166fc6ec80122da18bcb4a6157515d5e62b9cc6eb7",
+      "archive_sha256": "2e513d49e70c14eb002c4d145f4fe77170b38045925ade32cd59a5b37fcdb4cd"
+    },
+    "repolens-turn1.md": {
+      "raw_sha256": "b055d7d0e7682cce4a6c0afe7f5f372ad083c2b84fe27621bade73989017351e",
+      "archive_sha256": "d7f6cda2cc907e143e87a9534eb0620d151b9568c474a266d12200ae02956f88"
+    },
+    "repolens-turn2.md": {
+      "raw_sha256": "0f12b16b6884795604bfc7f58ef07e1607616e41008e95ce7d27ca3294f3a54e",
+      "archive_sha256": "32812b26be4189539f9c8f8a2639a14f9777def8b52a2d36599259defc64622f"
+    },
+    "control-turn1-prompt.md": {
+      "raw_sha256": "7d2409f2060a62e31c2ed8fa6870eb9b5d3483dc5673c9b32362631e509dab2e",
+      "archive_sha256": "23864cb6f66aec0f21a74996b4e7531e561a99119b8a3e0cfda3f48ab1da06f9"
+    },
+    "control-turn2-prompt.md": {
+      "raw_sha256": "902a6b4dfb6b51be31dc17aeb95a8e5d463478746ff0db8ae873ecd3c58a130f",
+      "archive_sha256": "902a6b4dfb6b51be31dc17aeb95a8e5d463478746ff0db8ae873ecd3c58a130f"
+    },
+    "repolens-turn1-prompt.md": {
+      "raw_sha256": "eb57fa6b33786c9ae63b6ce7659b408ece46659f522048e2a2cbd8f9eae33470",
+      "archive_sha256": "abc82e5c968df3a0f8a01717d3933f6f5bce2157808fb64f32018951dc1eaabb"
+    },
+    "repolens-turn2-prompt.md": {
+      "raw_sha256": "902a6b4dfb6b51be31dc17aeb95a8e5d463478746ff0db8ae873ecd3c58a130f",
+      "archive_sha256": "902a6b4dfb6b51be31dc17aeb95a8e5d463478746ff0db8ae873ecd3c58a130f"
+    },
+    "control-commands.jsonl": {
+      "raw_sha256": "8557b3a566d3383106b2e3486e3fed393f7186fac66cbb6507a33b26ddad2f5f",
+      "archive_sha256": "bfacaceee0beef5accf57b57b7b5438fb940d812e1104808156be1cc0d4fc104"
+    },
+    "repolens-commands.jsonl": {
+      "raw_sha256": "34519173bd497387390925818c0e1a3b60374d62203108446cdad6cffa893d43",
+      "archive_sha256": "0a3037fe18b3c55e46ee0e45477cc4d47c4b89138541dfe275c7da8f7fb3a906"
+    },
+    "setup.json": {
+      "raw_sha256": "fd7018fcc3f932e49789fb589d3c7ca64d9fd8841641f5eafa046be29505323e",
+      "archive_sha256": "946e0ad126b80a7f5b5d186a0da2760d70c2d41dc8c2025d8ca350dfc4baf57c"
+    },
+    "freeze.json": {
+      "raw_sha256": "3515d4f9971f6de0bc2496afbafdca978e00ec3567ba21044f33d9f7013fe103",
+      "archive_sha256": "3515d4f9971f6de0bc2496afbafdca978e00ec3567ba21044f33d9f7013fe103"
+    },
+    "frozen-case.md": {
+      "raw_sha256": "186b63bd240e05cf5c88d7a836a0ff63242769dc8b55a291da05755d504d9155",
+      "archive_sha256": "6c02af2d5eec9ce4e9493722ed53f94cbb1d9ecd2764087ba5b4e1c867297a6c"
+    },
+    "cli-smoke.json": {
+      "raw_sha256": "9f40162b9755e219045dd55d2ae702b66271647c14bc0eb39c6cb7b24d9c408d",
+      "archive_sha256": "1366746e665c56aa4fe9ebf3e629187ec1af32e5ca511ba6080ff5fec33309da"
+    },
+    "repolens-setup.json": {
+      "raw_sha256": "61a077f0365884360c6117e209eb82c5e38fb349acd90798447c25219c814ec1",
+      "archive_sha256": "a08f25f16743a7802f12aeb29a11b2880278d46e6c6191d5e8de78159d04e38f"
+    },
+    "run_local.py": {
+      "archive_sha256": "5e8982df545166d2d4ecf854e788cde181afb39eb5134167b1646ea41c1589c2"
+    },
+    "independent-review.md": {
+      "archive_sha256": "ab8892a92a61f2036877a85b3cc6fdaf241ba3da9c1a03a3fb9cecfd0fb2ab88"
+    },
+    "verification.json": {
+      "archive_sha256": "e1cc69f8e7d905e38fee158fd84bbe44274cd819df3c5ed7fe4536b4598b9032"
+    }
+  }
+}

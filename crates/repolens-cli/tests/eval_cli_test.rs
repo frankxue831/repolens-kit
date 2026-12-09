@@ -61,7 +61,7 @@ fn eval_list_includes_all_ace_cases() {
 
     for id in [
         "ACE-001", "ACE-002", "ACE-003", "ACE-004", "ACE-005", "ACE-006", "ACE-007", "ACE-008",
-        "ACE-009", "ACE-010", "ACE-011",
+        "ACE-009", "ACE-010", "ACE-011", "ACE-012",
     ] {
         assert!(
             stdout.contains(id),
@@ -73,11 +73,13 @@ fn eval_list_includes_all_ace_cases() {
         stdout.contains("Stale-checkout detection before shipped-command dogfood"),
         "ACE-010 title missing; stdout=\n{stdout}"
     );
-    // Title for ACE-011 — verifies the newest case is reachable from the
-    // embedded doc + parser + formatter pipeline.
     assert!(
         stdout.contains("Evidence finding integration (calibrated findings consumption)"),
         "ACE-011 title missing; stdout=\n{stdout}"
+    );
+    assert!(
+        stdout.contains("ACE-012 — Homepage header review"),
+        "ACE-012 title missing; stdout=\n{stdout}"
     );
 }
 
