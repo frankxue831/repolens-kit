@@ -1,0 +1,26 @@
+{
+  "control-turn1": {
+    "captured_at": "2026-12-09T00:00:29.383344+00:00",
+    "sha256": "37ef13d512bebcd89b70f4deb561201b5d11e575bb0d4f1ae8aead1ac7c8432b",
+    "command_count": 8,
+    "commands_sha256": "374e6c645cfcbf343f4418bf3f5ec9b6612a43855a3bd3de39f344c53c79182a"
+  },
+  "repolens-turn1": {
+    "captured_at": "2026-12-09T00:01:37.816674+00:00",
+    "sha256": "b055d7d0e7682cce4a6c0afe7f5f372ad083c2b84fe27621bade73989017351e",
+    "command_count": 12,
+    "commands_sha256": "931f4a654def82f822c8cc958731f63b30e9b5016e0610a28da30eb00c0e166b"
+  },
+  "control-turn2": {
+    "captured_at": "2026-12-09T00:03:24.770556+00:00",
+    "sha256": "13a5088c1a2bea5707ee41166fc6ec80122da18bcb4a6157515d5e62b9cc6eb7",
+    "total_command_count": 9,
+    "commands_sha256": "8557b3a566d3383106b2e3486e3fed393f7186fac66cbb6507a33b26ddad2f5f"
+  },
+  "repolens-turn2": {
+    "captured_at": "2026-12-09T00:03:24.771534+00:00",
+    "sha256": "0f12b16b6884795604bfc7f58ef07e1607616e41008e95ce7d27ca3294f3a54e",
+    "total_command_count": 13,
+    "commands_sha256": "34519173bd497387390925818c0e1a3b60374d62203108446cdad6cffa893d43"
+  }
+}

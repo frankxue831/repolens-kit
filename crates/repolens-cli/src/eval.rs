@@ -514,14 +514,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_ace_cases_finds_all_eleven() {
+    fn parse_ace_cases_finds_all_twelve() {
         let cases = parse_ace_cases(ACE_DOC);
         let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(
             ids,
             vec![
                 "ACE-001", "ACE-002", "ACE-003", "ACE-004", "ACE-005", "ACE-006", "ACE-007",
-                "ACE-008", "ACE-009", "ACE-010", "ACE-011",
+                "ACE-008", "ACE-009", "ACE-010", "ACE-011", "ACE-012",
             ]
         );
     }
@@ -728,14 +728,14 @@ mod tests {
     }
 
     #[test]
-    fn format_case_list_is_deterministic_and_lists_all_eleven() {
+    fn format_case_list_is_deterministic_and_lists_all_twelve() {
         let cases = parse_ace_cases(ACE_DOC);
         let first = format_case_list(&cases);
         let second = format_case_list(&cases);
         assert_eq!(first, second);
         for id in [
             "ACE-001", "ACE-002", "ACE-003", "ACE-004", "ACE-005", "ACE-006", "ACE-007", "ACE-008",
-            "ACE-009", "ACE-010", "ACE-011",
+            "ACE-009", "ACE-010", "ACE-011", "ACE-012",
         ] {
             assert!(first.contains(id), "case list missing {id}");
         }

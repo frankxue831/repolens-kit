@@ -1,0 +1,24 @@
+[
+  {
+    "argv": [
+      "repolens",
+      "scan",
+      "--root",
+      "<ARM_ROOT>/repo"
+    ],
+    "exit": 0,
+    "stdout": "Scan complete (full): 195 files (158 included, 37 excluded) in 0.37s\nPack written to: <ARM_ROOT>/repo/.repolens/pack-20261208-235524\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "repolens",
+      "init",
+      "--root",
+      "<ARM_ROOT>/repo"
+    ],
+    "exit": 0,
+    "stdout": "RepoLens is set up: 6 files in .repolens/\nGit ignores .repolens/ via its own .gitignore; your files are unchanged.\n\nThe last scan (pack-20261208-235524) found 1 thing worth a look:\n\n  Low   0 of 19 code files have tests (file count)\n  Coverage: imports aren't read for 2 languages: Ruby, Shell (2534 lines)\n            Python: imports read; cross-file calls and types not yet\n  Findings are heuristics; each one lists what it doesn't check.\n  Run `repolens findings` to see them all; add --verbose for the evidence.\n\nDrafted for you to check (nothing is enforced yet):\n  known-constraints.md  5 draft constraints, D-001 to D-005\n    5 CI commands (ruby 3, jekyll 2)\n  repo-overview.md      languages, build and test commands\n  Read from: README.md, 2 CI workflows\n\nNext: open .repolens/known-constraints.md. Rename a draft from D-NNN to C-NNN\nonce you've checked it; only C-NNN rules are enforced by validate-plan.\n",
+    "stderr": ""
+  }
+]
