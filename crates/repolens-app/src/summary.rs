@@ -147,6 +147,7 @@ impl SummaryService {
             pack_id: &pack_id,
             commit: index.manifest.head_commit.as_deref(),
             profile: &profile,
+            file_entries: &index.entries,
             repo_context: &repo_context,
             graph: graph.as_ref(),
             graph_health: graph_health_input.as_ref(),

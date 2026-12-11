@@ -305,10 +305,16 @@ expression: "render_pack_golden(\"mixed-small\")"
             "observedMetric": "profile.lockfileState",
             "observedValue": {
               "buildSystem": "npm",
-              "lockfilePresent": false
+              "expectedLockfiles": [
+                "package-lock.json",
+                "yarn.lock",
+                "pnpm-lock.yaml"
+              ],
+              "lockfilePresent": false,
+              "matchingLockfilePresent": false
             },
             "rationale": "Heuristic threshold; not justified by an invariant. A build system without a committed lockfile typically indicates non-reproducible dependency resolution, but intentional unpinned-dev workflows and pre-release repos may legitimately lack one.",
-            "rule": "build system has standard lockfiles && !lockfile_present && build_system != Cargo && !library",
+            "rule": "build system has standard lockfiles && !matching_lockfile_present && build_system != Cargo && !library",
             "threshold": {
               "rule": "warn when build system present without matching lockfile"
             }

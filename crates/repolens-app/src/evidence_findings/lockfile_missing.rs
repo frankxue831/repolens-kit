@@ -15,9 +15,6 @@ impl<'a> EvidenceFindingsBuilder<'a> {
         if build_system.eq_ignore_ascii_case("cargo") {
             return None;
         }
-        if risk.lockfile_present {
-            return None;
-        }
         // Maven, Gradle and plain pip/setuptools have no standard lockfile,
         // so the advice could not be acted on (#25).
         let details = self
@@ -27,6 +24,17 @@ impl<'a> EvidenceFindingsBuilder<'a> {
             .and_then(|b| b.details.as_deref());
         let known =
             repolens_core::model::health::lockfiles_for_build_system(build_system, details)?;
+        // DependencyRisk keeps the generic "any known lockfile" signal.
+        // Advice must instead check the primary build system's lockfiles in
+        // the full pack inventory. Exact paths also exclude nested files and
+        // directories whose names happen to look like a root lockfile.
+        if self
+            .file_entries
+            .iter()
+            .any(|entry| known.contains(&entry.path.as_str()))
+        {
+            return None;
+        }
         // Libraries conventionally leave application lockfiles out, as with
         // Cargo.lock for Rust libraries.
         if self.repo_context.has(&RepoContextTag::NodeLibrary)
@@ -64,13 +72,15 @@ impl<'a> EvidenceFindingsBuilder<'a> {
                     invariant_id: None,
                 },
                 EvidenceItem::HeuristicJudgment {
-                    rule: "build system has standard lockfiles && !lockfile_present \
+                    rule: "build system has standard lockfiles && !matching_lockfile_present \
                            && build_system != Cargo && !library"
                         .into(),
                     observed_metric: metric_names::PROFILE_LOCKFILE_STATE.into(),
                     observed_value: serde_json::json!({
                         "buildSystem": build_system,
-                        "lockfilePresent": false,
+                        "lockfilePresent": risk.lockfile_present,
+                        "matchingLockfilePresent": false,
+                        "expectedLockfiles": known,
                     }),
                     threshold: serde_json::json!({
                         "rule": "warn when build system present without matching lockfile"
