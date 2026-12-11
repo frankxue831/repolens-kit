@@ -118,6 +118,7 @@ struct RecallResult {
     grounding_status: GroundingStatus,
     missing_anchors: Vec<String>,
     found_anchors: Vec<String>,
+    changed_anchors: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -220,6 +221,7 @@ pub fn handle_recall_longterm(
             grounding_status: h.grounding.grounding_status,
             missing_anchors: h.grounding.missing_anchors,
             found_anchors: h.grounding.found_anchors,
+            changed_anchors: h.changed_anchors,
         })
         .collect();
     let total = outcome.total;
