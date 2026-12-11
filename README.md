@@ -155,6 +155,8 @@ repolens mcp     # MCP server over stdin/stdout, 26 tools
 
 Point your agent's MCP config at that command. The same memories you saved above are available to it through `recall_longterm` and `memorize_insight`.
 
+Each `recall_longterm` result in `data.results[]` includes a `changedAnchors` string array, listing that memory's file anchors whose saved hashes differ from the scan pack used for recall. The array is always present, including `[]`. A memory whose anchors still resolve keeps `CONFIRMED` after edits; the agent must review whether its old conclusion still holds.
+
 ## What works today, and what doesn't yet
 
 - **Works:** scan and findings, `init` drafts, the typed memory store (5 types), where unused memories fade over time, `brief`, `validate-plan` (warnings only), `remember` (markdown handoff), `eval` scaffolding, and the 26 MCP tools.
@@ -215,7 +217,7 @@ Memory is the highest-risk surface in any agent-facing tool. Wrong agent guesses
 
 1. **Default to `AgentAsserted`.** Anything an agent writes without grounding is a hypothesis, not a fact. *(`Confidence` enum is planned for v0.1; the current implementation uses an `importance: f32` weighted score.)*
 2. **Anchors are required for high-confidence memories.** A `verified_fact` with no anchor is rejected at the API. *(Planned for v0.1.)*
-3. **Grounding is checked at recall.** [`recall_longterm`](crates/repolens-mcp/src/tools/memory.rs) checks that each file a memory points to still exists in the latest scan and returns `Confirmed` / `Contradicted` / `Unverifiable` / `Unchecked` per anchor. A file that was deleted or renamed (and rescanned) gives `Contradicted`. Editing the file does **not** change the result; recall adds that the file changed since the note was saved.
+3. **Grounding is checked at recall.** [`recall_longterm`](crates/repolens-mcp/src/tools/memory.rs) checks anchors against the available scan pack and returns `CONFIRMED` / `CONTRADICTED` / `UNVERIFIABLE` / `UNCHECKED` per memory. A file path that was deleted or renamed (and rescanned) gives `CONTRADICTED` with `missingAnchors`. Editing a file that still resolves keeps `CONFIRMED`: CLI recall prints a change note, and MCP lists the path in that result's `changedAnchors`. A missing path is not also listed as changed.
 4. **Contradictions speed up fading.** A memory on the losing side of a `Contradicts` or `Supersedes` edge fades faster ([`crates/repolens-memory/src/decay.rs`](crates/repolens-memory/src/decay.rs)).
 5. **Humans confirm constraints.** Constraints (planned type) require a human-verified flag before they bind plan validation.
 
@@ -226,7 +228,7 @@ Full model: [`docs/memory-safety.md`](docs/memory-safety.md).
 - **One repo per memory store.** No multi-repo or org-level memory.
 - **English-only convention parsing.**
 - **Single-author tested.** No production deployments.
-- **Grounding checks that files exist, not that the note is still true.** After the file a memory points to is edited and rescanned, the memory stays `Confirmed` and recall adds "changed since this note was saved". It only becomes `Contradicted` once that file is deleted or renamed and the repo is rescanned. Notes saved before any scan get no change note.
+- **Grounding does not prove that the note is still true.** Change detection needs a hash saved with the memory and a file hash in the usable recall pack; rescan after editing. Old notes without hashes and recalls without a usable pack report no changed paths. Without a pack, a file-path memory remains `UNVERIFIABLE`. An empty `changedAnchors` array means no change was detected among comparable files, not that the memory is valid. A detected edit calls for review and does not itself disprove the old conclusion.
 - **Untracked files that are not ignored are re-read on every scan.** Add build output such as `dist/`, `build/` or `.next/` to `.gitignore`.
 - **Memory has no upper bound today.** Behavior at 10k+ memories is unverified.
 - **`repolens state` is read-only human output.** It inventories local files only; it does not call MCP, repair corrupt files, prune packs, run decay, or provide a stable machine-readable JSON contract.

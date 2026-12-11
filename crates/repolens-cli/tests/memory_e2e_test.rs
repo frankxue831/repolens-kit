@@ -11,7 +11,8 @@
 //! - recall_longterm ranks by keyword_score * importance.
 //! - Grounding is presence-only: an anchor is Confirmed when its file path
 //!   (or qualified symbol) exists in the latest scan pack, Contradicted when
-//!   it is missing. File *content* is not compared.
+//!   it is missing. Saved file hashes are compared with the recall pack to
+//!   report content changes separately, without judging the memory's claim.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -130,7 +131,12 @@ impl Drop for Mcp {
 }
 
 fn write_repo(root: &Path) {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
@@ -293,38 +299,280 @@ fn forget_reports_confirmed_misses_without_writing() {
     }
 }
 
-/// FAILS today. The README says memory is "grounded against the current pack"
-/// and "Grounds claims against current code". In practice grounding only
-/// checks that the anchored path exists: editing the anchored file so the
-/// memory is no longer true (and rescanning) still reports `confirmed`.
+/// Scan a distinct pack so a running MCP process must refresh its cached index.
+/// Full scans isolate recall behavior; the incremental test uses a real Git repo.
+fn scan_pack(root: &Path, full: bool) -> String {
+    let session = root.join(".repolens/session.json");
+    let previous = fs::read_to_string(&session).ok().map(|raw| {
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()["activePackPath"].clone()
+    });
+    if previous.is_some() {
+        // Pack directory names have second precision.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+    let mut cmd = Command::new(bin());
+    cmd.args(["scan", "--root", root.to_str().unwrap()]);
+    if full {
+        cmd.arg("--full");
+    }
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mode = if full { "full" } else { "incremental" };
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&format!("Scan complete ({mode})")),
+        "{out:?}"
+    );
+    let current: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(session).unwrap()).unwrap();
+    if let Some(previous) = previous {
+        assert_ne!(current["activePackPath"], previous);
+    }
+    let path = Path::new(current["activePackPath"].as_str().unwrap());
+    assert!(path.join("manifest.json").is_file());
+    path.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+fn recall_in_pack(mcp: &mut Mcp, pack: &str) -> serde_json::Value {
+    let envelope = mcp.call_envelope("recall_longterm", serde_json::json!({"query": "auth"}));
+    assert_eq!(
+        envelope["knowledgeLayer"],
+        serde_json::json!(["interpretation", "observation"])
+    );
+    assert_eq!(envelope["confidence"], "variable");
+    assert_eq!(envelope["evidenceGrade"], "unaudited");
+    let ids: Vec<_> = envelope["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["id"].clone())
+        .collect();
+    assert_eq!(
+        envelope["provenance"],
+        serde_json::json!([
+            {"type": "memoryStore", "source": "memory.json", "nodeIds": ids},
+            {"type": "packExtraction", "packId": pack, "source": "grounding"}
+        ])
+    );
+    envelope
+}
+
+fn assert_hit<'a>(
+    envelope: &'a serde_json::Value,
+    id: &str,
+    status: &str,
+    found: &[&str],
+    missing: &[&str],
+    changed: &[&str],
+) -> &'a serde_json::Value {
+    let hit = find(envelope["data"]["results"].as_array().unwrap(), id).unwrap();
+    assert_eq!(hit["groundingStatus"], status, "{hit}");
+    assert_eq!(hit["foundAnchors"], serde_json::json!(found), "{hit}");
+    assert_eq!(hit["missingAnchors"], serde_json::json!(missing), "{hit}");
+    // get() distinguishes a missing field from null; neither is an empty array.
+    assert_eq!(
+        hit.get("changedAnchors"),
+        Some(&serde_json::json!(changed)),
+        "changedAnchors must be a string array on each result: {hit}"
+    );
+    hit
+}
+
+/// Content drift is a per-memory warning, not a contradiction. Keep one MCP
+/// process alive across rescans and check the exact pack used by every recall.
 #[test]
-#[ignore = "future: detect content changes"]
-fn editing_anchored_file_marks_memory_contradicted() {
+fn edited_anchors_are_reported_per_memory_until_reverted() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write_repo(root);
-    scan(root);
+    let original = fs::read(root.join("src/auth.rs")).unwrap();
+    let pack = scan_pack(root, true);
 
     let mut mcp = Mcp::start(root, None);
-    let grounded = mcp.memorize("auth tokens expire after one hour", &["src/auth.rs"]);
-    assert_eq!(
-        find(&mcp.recall("auth tokens"), &grounded).unwrap()["groundingStatus"],
-        "CONFIRMED"
+    let grounded = mcp.memorize(
+        "auth tokens expire after one hour",
+        &["src/auth.rs", "src/cache.rs"],
     );
-    drop(mcp);
+    let cache = mcp.memorize("auth cache holds 64 entries", &["src/cache.rs"]);
+    let before = recall_in_pack(&mut mcp, &pack);
+    assert_eq!(before["data"]["total"], 2);
+    eprintln!("unchanged stdio envelope: {before}");
 
     fs::write(
         root.join("src/auth.rs"),
         "pub fn token_ttl_secs() -> u64 { 86400 }\n",
     )
     .unwrap();
-    scan(root);
+    let pack = scan_pack(root, true);
+    let edited = recall_in_pack(&mut mcp, &pack);
+    eprintln!("edited stdio envelope: {edited}");
+    assert_eq!(edited["data"]["total"], 2);
+    assert_hit(
+        &edited,
+        &grounded,
+        "CONFIRMED",
+        &["src/auth.rs", "src/cache.rs"],
+        &[],
+        &["src/auth.rs"],
+    );
+    assert_hit(&edited, &cache, "CONFIRMED", &["src/cache.rs"], &[], &[]);
 
-    let mut mcp = Mcp::start(root, None);
-    let r = mcp.recall("auth tokens");
+    // Also require [] before any edit, rather than accepting a missing/null key.
+    assert_hit(
+        &before,
+        &grounded,
+        "CONFIRMED",
+        &["src/auth.rs", "src/cache.rs"],
+        &[],
+        &[],
+    );
+    assert_hit(&before, &cache, "CONFIRMED", &["src/cache.rs"], &[], &[]);
     assert_eq!(
-        find(&r, &grounded).unwrap()["groundingStatus"],
+        before["data"]["results"].as_array().unwrap().clone(),
+        edited["data"]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| {
+                let mut hit = hit.clone();
+                hit["changedAnchors"] = serde_json::json!([]);
+                hit
+            })
+            .collect::<Vec<_>>(),
+        "content warnings must preserve existing fields, scores and result order"
+    );
+
+    fs::write(root.join("src/auth.rs"), original).unwrap();
+    let pack = scan_pack(root, true);
+    let reverted = recall_in_pack(&mut mcp, &pack);
+    assert_hit(
+        &reverted,
+        &grounded,
+        "CONFIRMED",
+        &["src/auth.rs", "src/cache.rs"],
+        &[],
+        &[],
+    );
+    assert_hit(&reverted, &cache, "CONFIRMED", &["src/cache.rs"], &[], &[]);
+
+    fs::remove_file(root.join("src/auth.rs")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub mod cache;\n").unwrap();
+    let pack = scan_pack(root, true);
+    let deleted = recall_in_pack(&mut mcp, &pack);
+    assert_hit(
+        &deleted,
+        &grounded,
         "CONTRADICTED",
-        "anchored file changed since the memory was stored"
+        &["src/cache.rs"],
+        &["src/auth.rs"],
+        &[],
+    );
+    assert_hit(&deleted, &cache, "CONFIRMED", &["src/cache.rs"], &[], &[]);
+}
+
+#[test]
+fn recall_without_saved_hashes_or_a_pack_reports_no_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_repo(root);
+    scan_pack(root, true);
+    let mut mcp = Mcp::start(root, None);
+    let legacy = mcp.memorize("auth legacy note", &["src/auth.rs"]);
+    let hashed = mcp.memorize("auth hashed note", &["src/auth.rs"]);
+
+    // Simulate a legacy note in this disposable fixture, preserving the other
+    // note's saved hash for the later no-pack check.
+    let store = root.join(".repolens/memory/memory.json");
+    let mut graph: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&store).unwrap()).unwrap();
+    let node = graph["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == legacy)
+        .unwrap();
+    assert!(node
+        .as_object_mut()
+        .unwrap()
+        .remove("anchorSha256")
+        .is_some());
+    fs::write(&store, serde_json::to_vec(&graph).unwrap()).unwrap();
+    fs::write(root.join("src/auth.rs"), "pub fn edited() {}\n").unwrap();
+    let pack = scan_pack(root, true);
+    let envelope = recall_in_pack(&mut mcp, &pack);
+    assert_hit(&envelope, &legacy, "CONFIRMED", &["src/auth.rs"], &[], &[]);
+    assert_hit(
+        &envelope,
+        &hashed,
+        "CONFIRMED",
+        &["src/auth.rs"],
+        &[],
+        &["src/auth.rs"],
+    );
+
+    for entry in fs::read_dir(root.join(".repolens")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with("pack-") {
+            fs::remove_dir_all(entry.path()).unwrap();
+        }
+    }
+    fs::remove_file(root.join(".repolens/session.json")).unwrap();
+    assert!(root.join("src/auth.rs").is_file());
+    let envelope = mcp.call_envelope("recall_longterm", serde_json::json!({"query": "auth"}));
+    assert_eq!(envelope["knowledgeLayer"], "interpretation");
+    assert_eq!(envelope["confidence"], "variable");
+    assert_eq!(envelope["evidenceGrade"], "unaudited");
+    assert_eq!(envelope["provenance"]["type"], "memoryStore");
+    for id in [&legacy, &hashed] {
+        assert_hit(&envelope, id, "UNVERIFIABLE", &[], &[], &[]);
+    }
+}
+
+#[test]
+fn edited_anchor_is_reported_after_normal_incremental_rescan() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_repo(root);
+    fs::write(root.join(".gitignore"), ".repolens/\n").unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "."],
+        vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "synthetic baseline",
+        ],
+    ] {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let pack = scan_pack(root, true);
+    let mut mcp = Mcp::start(root, None);
+    let id = mcp.memorize("auth incremental note", &["src/auth.rs"]);
+    assert_hit(
+        &recall_in_pack(&mut mcp, &pack),
+        &id,
+        "CONFIRMED",
+        &["src/auth.rs"],
+        &[],
+        &[],
+    );
+    fs::write(root.join("src/auth.rs"), "pub fn edited() {}\n").unwrap();
+    let pack = scan_pack(root, false);
+    assert_hit(
+        &recall_in_pack(&mut mcp, &pack),
+        &id,
+        "CONFIRMED",
+        &["src/auth.rs"],
+        &[],
+        &["src/auth.rs"],
     );
 }

@@ -304,16 +304,19 @@ pub fn is_path_tracked(repo_root: &Path, path: &str) -> bool {
 
 /// Returns `true` when the worktree has uncommitted changes (tracked or untracked).
 /// Returns `false` if the path is not a git repo.
-pub fn is_worktree_dirty(repo_root: &Path) -> bool {
-    let dirty = match list_worktree_changes(repo_root) {
-        Ok(changes) => !changes.changed.is_empty() || !changes.deleted.is_empty(),
-        Err(e) => {
-            debug!(root = %repo_root.display(), err = %e, "Cannot collect worktree changes, assuming clean");
-            return false;
-        }
-    };
+/// Returns an error if Git state cannot be read; unknown status is never clean.
+pub fn is_worktree_dirty(repo_root: &Path) -> Result<bool> {
+    if !repo_root
+        .join(".git")
+        .try_exists()
+        .context("Failed to check Git directory")?
+    {
+        return Ok(false);
+    }
+    let changes = list_worktree_changes(repo_root)?;
+    let dirty = !changes.changed.is_empty() || !changes.deleted.is_empty();
     debug!(root = %repo_root.display(), dirty, "Worktree dirty check");
-    dirty
+    Ok(dirty)
 }
 
 pub fn capture_clean_worktree_snapshot(repo_root: &Path) -> Result<WorktreeSnapshot> {
@@ -367,50 +370,20 @@ impl<'a> GitChangeDetector<'a> {
 
         let mut changed: BTreeSet<String> = BTreeSet::new();
         let mut deleted: BTreeSet<String> = BTreeSet::new();
-        let repo = match gix::open(self.repo_root) {
-            Ok(repo) => repo,
-            Err(e) => {
-                warn!(
-                    root = %self.repo_root.display(),
-                    err = %e,
-                    "Failed to open git repository, skipping change detection"
-                );
-                return Ok(ChangeSet::default());
-            }
-        };
+        let repo = gix::open(self.repo_root)
+            .context("Failed to open git repository for change detection")?;
 
         // Committed changes: base_commit..HEAD
-        match collect_committed_changes(&repo, self.base_commit) {
-            Ok(changeset) => {
-                changed.extend(changeset.changed);
-                deleted.extend(changeset.deleted);
-            }
-            Err(err) => {
-                let err = format!("{err:#}");
-                warn!(
-                    root = %self.repo_root.display(),
-                    base = self.base_commit,
-                    err = %err,
-                    "gix tree diff failed, skipping committed changes"
-                );
-            }
-        }
+        let changeset = collect_committed_changes(&repo, self.base_commit)
+            .context("Failed to collect committed changes")?;
+        changed.extend(changeset.changed);
+        deleted.extend(changeset.deleted);
 
         // Working tree changes: uncommitted modifications and untracked files
-        match collect_worktree_changes(&repo) {
-            Ok(changeset) => {
-                changed.extend(changeset.changed);
-                deleted.extend(changeset.deleted);
-            }
-            Err(err) => {
-                let err = format!("{err:#}");
-                warn!(
-                    root = %self.repo_root.display(),
-                    err = %err,
-                    "gix worktree status failed, skipping working tree changes"
-                );
-            }
-        }
+        let changeset =
+            collect_worktree_changes(&repo).context("Failed to collect worktree changes")?;
+        changed.extend(changeset.changed);
+        deleted.extend(changeset.deleted);
 
         let result = ChangeSet {
             changed: changed.into_iter().collect(),
@@ -434,6 +407,24 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
+
+    #[test]
+    fn detector_rejects_repository_open_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(GitChangeDetector::new(dir.path(), "HEAD").detect().is_err());
+    }
+
+    #[test]
+    fn detector_rejects_unresolvable_base_instead_of_returning_worktree_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        init_git_repo(dir.path());
+        fs::write(dir.path().join("a.rs"), "pub fn a() {}\n").unwrap();
+        git_add_and_commit(dir.path(), ".", "base");
+        fs::write(dir.path().join("a.rs"), "pub fn changed() {}\n").unwrap();
+        assert!(GitChangeDetector::new(dir.path(), "missing-base")
+            .detect()
+            .is_err());
+    }
 
     fn init_git_repo(dir: &Path) {
         Command::new("git")
@@ -537,7 +528,7 @@ mod tests {
     #[test]
     fn dirty_returns_false_for_non_git_dir() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!is_worktree_dirty(dir.path()));
+        assert!(!is_worktree_dirty(dir.path()).unwrap());
     }
 
     #[test]
@@ -556,7 +547,7 @@ mod tests {
             .current_dir(root)
             .output()
             .unwrap();
-        assert!(!is_worktree_dirty(root));
+        assert!(!is_worktree_dirty(root).unwrap());
     }
 
     #[test]
@@ -576,7 +567,7 @@ mod tests {
             .output()
             .unwrap();
         fs::write(root.join("hello.txt"), "changed").unwrap();
-        assert!(is_worktree_dirty(root));
+        assert!(is_worktree_dirty(root).unwrap());
     }
 
     #[test]
@@ -625,7 +616,7 @@ mod tests {
             let root = PathBuf::from(
                 std::env::var("REPOLENS_GITLESS_WORKTREE_ROOT").expect("worktree root env"),
             );
-            assert!(is_worktree_dirty(&root));
+            assert!(is_worktree_dirty(&root).unwrap());
 
             let changes =
                 list_worktree_changes(&root).expect("status should work without git on PATH");
@@ -1043,7 +1034,7 @@ mod tests {
         let changes = GitChangeDetector::new(dir.path(), &base).detect().unwrap();
         assert_eq!(changes.changed, vec!["b.rs".to_string()]);
         assert_eq!(changes.deleted, vec!["a.rs".to_string()]);
-        assert!(is_worktree_dirty(dir.path()));
+        assert!(is_worktree_dirty(dir.path()).unwrap());
     }
 
     #[test]
@@ -1062,7 +1053,7 @@ mod tests {
         fs::write(dir.path().join("a.rs"), "fn b() {}\n").unwrap();
         run_git(dir.path(), &["add", "a.rs"]);
 
-        assert!(is_worktree_dirty(dir.path()));
+        assert!(is_worktree_dirty(dir.path()).unwrap());
         assert_eq!(
             list_worktree_changes(dir.path()).unwrap().changed,
             vec!["a.rs".to_string()]

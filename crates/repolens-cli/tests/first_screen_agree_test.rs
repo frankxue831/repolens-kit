@@ -30,7 +30,12 @@ fn write(root: &Path, rel: &str, body: &str) {
 /// Rust library + Ruby/Shell scripts + two Python files: gives Low findings,
 /// Info findings and a coverage note with both an unread and a Python line.
 fn mixed_repo(root: &Path) {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     write(
         root,
         "Cargo.toml",
@@ -54,7 +59,12 @@ fn mixed_repo(root: &Path) {
 
 /// gm-crypto-web's shape: only no-action (Info) findings.
 fn info_only_repo(root: &Path) {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     write(
         root,
         "Cargo.toml",

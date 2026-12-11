@@ -84,7 +84,7 @@ docs:
     read_order:
       product: 3
       engineering: 1
-    summary: Canonical shipped-vs-direction reference for current RepoLens behavior.
+    summary: Canonical shipped-vs-direction reference, including grounding and saved-hash file-change reporting in CLI and MCP recall.
 
   - path: docs/philosophy/08-taxonomy.md
     authority: Canonical

@@ -164,13 +164,15 @@ Notes:
 |---|---|---|
 | Wrong guess written as fact | `confidence` defaults to `AgentAsserted`; promotion requires `evidence` | Planned (v0.1) |
 | High-importance, ungrounded memory | Reject `confidence ≥ ScanExtracted` writes that have empty `anchors` | Planned (v0.1) |
-| Stale memory survives via access | A memory whose anchored file was deleted or renamed is marked `Contradicted` on recall after the next scan. Edits to the file are not detected yet; the memory stays `Confirmed`. Agent must respond | Partly shipped (status reported, not enforced; edits to an anchored file are **not** detected yet, only deletion/rename after a rescan) |
+| Stale memory survives via access | A missing file-path anchor gives `CONTRADICTED` and `missingAnchors` after a rescan. Content edits to a file that still resolves keep `CONFIRMED`; CLI recall prints a change note and MCP `recall_longterm` includes the path in that memory's `changedAnchors` array. Agent must review the old conclusion | Partly shipped (status and content-change warnings reported; semantic validity is not enforced) |
 | Agent silently overwrites good memory | `Supersedes` edge required; superseded memories decay faster; preserved in history | Shipped (edge exists; not enforced on write path) |
 | Confidence drift (guess → fact over time) | `confidence` is a separate field from `importance`; only `evidence` raises it | Planned (v0.1) |
 | Forget-to-hide-contradiction | `forget_insight` should be logged in session summary; tracked in friction log | Convention; not enforced |
 | Repeated re-assertion of contradicted memory | A `Contradicts` edge persists; new memory inherits warning | Shipped (edge exists, agent discipline required) |
 
 Each countermeasure that is "planned" is part of the v0.1 milestone. Each one that is "shipped" still depends on agent discipline — the protocol in [`docs/agent-protocol.md`](agent-protocol.md) is what makes them effective.
+
+File-change reporting compares hashes saved with the memory against non-empty file hashes in the usable scan pack at recall. Rescan after edits; recall does not read live file content. Every `recall_longterm` result has a `changedAnchors` string array, in that memory's anchor order. Missing paths are reported in `missingAnchors`, not as edits. Reverting a file to its saved content and rescanning clears its change warning. Old memories without saved hashes and recalls without a usable pack report no changed paths; a known file-path anchor without a pack remains `UNVERIFIABLE`. `changedAnchors: []` means no change was detected among comparable file anchors, not that the memory is still valid. A detected edit also does not establish that the old conclusion is wrong.
 
 ---
 
