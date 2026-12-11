@@ -2583,6 +2583,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "fs4",
+ "gix",
  "insta",
  "once_cell",
  "petgraph",

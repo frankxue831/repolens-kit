@@ -13,9 +13,14 @@ fn bin() -> &'static str {
 }
 
 /// Tiny Rust repo: 6 source files, one (`src/lib.rs`) with inline tests,
-/// no `tests/` directory. Marked as a git repo via an empty `.git/` dir.
+/// no `tests/` directory. Uses a real, disposable Git repository.
 fn write_repo(root: &Path) {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),

@@ -250,7 +250,7 @@ impl ScanService {
 
         // 3. Git provenance
         let head_commit = repolens_core::git::head_commit(root).unwrap_or_default();
-        let worktree_dirty = repolens_core::git::is_worktree_dirty(root);
+        let worktree_dirty = repolens_core::git::is_worktree_dirty(root)?;
         info!(head = %head_commit, dirty = worktree_dirty, "Git provenance resolved");
 
         // 4. Write pack
@@ -1301,6 +1301,351 @@ mod tests {
         let r = ScanService::new().run(root, false, 100).unwrap();
         assert_eq!(r.scan_mode, "full");
         dir
+    }
+
+    // These faults touch only files in a newly created, independent .git.
+    // Keep the real gix detector, merge, pack writer and session switch in the test.
+    fn git_stdout(root: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    }
+
+    fn git_read_pack_content(pack: &Path) -> std::collections::BTreeMap<String, (String, Vec<u8>)> {
+        repolens_core::pack_reader::PackReader::read(pack)
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.included)
+            .map(|entry| {
+                let bytes = fs::read(pack.join(entry.content_path.unwrap())).unwrap();
+                (entry.path, (entry.sha256, bytes))
+            })
+            .collect()
+    }
+
+    fn git_read_storage_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn visit(dir: &Path, base: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, base, out);
+                } else {
+                    out.insert(
+                        path.strip_prefix(base).unwrap().to_path_buf(),
+                        fs::read(path).unwrap(),
+                    );
+                }
+            }
+        }
+        let storage = root.join(".repolens");
+        let mut bytes = std::collections::BTreeMap::new();
+        visit(&storage, &storage, &mut bytes);
+        bytes
+    }
+
+    fn git_read_state(root: &Path) -> serde_json::Value {
+        let session = SessionStore::load(root).unwrap().unwrap();
+        let pack = Path::new(&session.active_pack_path);
+        let index = repolens_core::pack_reader::PackReader::read(pack).unwrap();
+        let entries: Vec<_> = index
+            .entries
+            .iter()
+            .filter(|entry| entry.included)
+            .map(|entry| {
+                let stored = pack.join(entry.content_path.as_ref().unwrap());
+                serde_json::json!({
+                    "path": entry.path,
+                    "indexSha256": entry.sha256,
+                    "diskSha256": metadata::sha256_hex(&root.join(&entry.path)).unwrap(),
+                    "packSha256": metadata::sha256_hex(&stored).unwrap(),
+                    "diskBytes": fs::read_to_string(root.join(&entry.path)).unwrap(),
+                    "packBytes": fs::read_to_string(stored).unwrap(),
+                })
+            })
+            .collect();
+        let inputs = ScanInputs::resolve(root).unwrap();
+        let plan = crate::incremental::IncrementalResolver::resolve(root, &inputs.config_hash);
+        let mut packs: Vec<_> = fs::read_dir(root.join(".repolens"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("pack-"))
+            .collect();
+        packs.sort();
+        serde_json::json!({
+            "session": session,
+            "manifest": index.manifest,
+            "entries": entries,
+            "packs": packs,
+            "nextBase": plan.base_pack.map(|base| base.path),
+        })
+    }
+
+    fn git_read_observe(
+        label: &str,
+        root: &Path,
+        before: &serde_json::Value,
+        result: &Result<ScanResult>,
+        fault: &str,
+    ) -> serde_json::Value {
+        let after = git_read_state(root);
+        let outcome = match result {
+            Ok(scan) => {
+                serde_json::json!({"mode": scan.scan_mode, "status": "Ok", "pack": scan.pack_dir})
+            }
+            Err(error) => serde_json::json!({"status": "Err", "error": format!("{error:#}")}),
+        };
+        eprintln!(
+            "GIT_READ_EVIDENCE {}",
+            serde_json::json!({
+                "experiment": label, "fault": fault, "outcome": outcome, "before": before, "after": after,
+            })
+        );
+        after
+    }
+
+    /// A separate, fault-free copy: reference scans must never change the tested session.
+    fn git_read_matches_full_reference(root: &Path, pack: &Path) -> bool {
+        let reference = tempfile::tempdir().unwrap();
+        copy_dir_recursive(&root.join("src"), &reference.path().join("src"));
+        copy_dir_recursive(&root.join(".git"), &reference.path().join(".git"));
+        let full = ScanService::new().run(reference.path(), true, 100).unwrap();
+        assert_eq!(full.scan_mode, "full");
+        for entry in repolens_core::pack_reader::PackReader::read(&full.pack_dir)
+            .unwrap()
+            .entries
+        {
+            if entry.included {
+                let stored = full.pack_dir.join(entry.content_path.unwrap());
+                assert_eq!(
+                    fs::read(&stored).unwrap(),
+                    fs::read(reference.path().join(&entry.path)).unwrap()
+                );
+                assert_eq!(entry.sha256, metadata::sha256_hex(&stored).unwrap());
+            }
+        }
+        let matches = git_read_pack_content(pack) == git_read_pack_content(&full.pack_dir);
+        eprintln!(
+            "GIT_READ_REFERENCE {}",
+            serde_json::json!({
+                "testedPack": pack, "referencePack": full.pack_dir,
+                "matches": matches, "manifest": pack_manifest(&full.pack_dir),
+            })
+        );
+        matches
+    }
+
+    fn git_read_assert_recovery(root: &Path, base: &Path, dirty: bool) {
+        let recovered = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(recovered.scan_mode, "incremental");
+        assert_eq!(
+            pack_manifest(&recovered.pack_dir).worktree_dirty,
+            Some(dirty)
+        );
+        assert_eq!(
+            pack_manifest(&recovered.pack_dir).base_pack_id.as_deref(),
+            base.file_name().unwrap().to_str()
+        );
+        assert!(git_read_matches_full_reference(root, &recovered.pack_dir));
+        let cleanup = crate::cleanup::cleanup_old_packs(root, 1).unwrap();
+        assert!(cleanup.failed.is_empty());
+        assert!(base.exists() || !dirty);
+        eprintln!(
+            "GIT_READ_RECOVERY {}",
+            serde_json::json!({
+                "state": git_read_state(root), "deleted": cleanup.deleted, "kept": cleanup.kept,
+            })
+        );
+        let next = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(next.scan_mode, "incremental");
+        assert!(git_read_matches_full_reference(root, &next.pack_dir));
+    }
+
+    #[test]
+    fn git_read_normal_edit_and_revert_match_independent_full_scans() {
+        let dir = committed_repo_with_base_scan();
+        let root = dir.path();
+        let original = fs::read(root.join("src/a.rs")).unwrap();
+        let before = git_read_state(root);
+        fs::write(root.join("src/a.rs"), "pub fn alpha() -> u32 { 200 }\n").unwrap();
+        let edited = ScanService::new().run(root, false, 100);
+        git_read_observe("normal-edit", root, &before, &edited, "none");
+        let edited = edited.unwrap();
+        assert_eq!(edited.scan_mode, "incremental");
+        assert_eq!(edited.reprocessed_files, 1);
+        assert_eq!(edited.carried_forward_files, Some(1));
+        assert!(git_read_matches_full_reference(root, &edited.pack_dir));
+
+        let before_revert = git_read_state(root);
+        fs::write(root.join("src/a.rs"), original).unwrap();
+        let reverted = ScanService::new().run(root, false, 100);
+        git_read_observe("normal-revert", root, &before_revert, &reverted, "none");
+        let reverted = reverted.unwrap();
+        assert_eq!(reverted.scan_mode, "incremental");
+        assert_eq!(reverted.reprocessed_files, 1);
+        assert_eq!(
+            pack_manifest(&reverted.pack_dir).worktree_dirty,
+            Some(false)
+        );
+        assert!(git_read_matches_full_reference(root, &reverted.pack_dir));
+    }
+
+    fn git_read_status_failure(force_full: bool) {
+        let dir = committed_repo_with_base_scan();
+        let root = dir.path();
+        repolens_memory::store::MemoryStore::save(root, &repolens_memory::store::empty_graph(root))
+            .unwrap();
+        let initial = git_read_state(root);
+        eprintln!("GIT_READ_INITIAL {initial}");
+        let base = PathBuf::from(initial["session"]["activePackPath"].as_str().unwrap());
+        let head = repolens_core::git::head_commit(root).unwrap();
+        fs::write(root.join("src/a.rs"), "pub fn alpha() -> u32 { 200 }\n").unwrap();
+        let before = git_read_state(root);
+        let storage_before = git_read_storage_bytes(root);
+
+        let config_path = root.join(".git/config");
+        let config_bytes = fs::read(&config_path).unwrap();
+        // A missing worktree makes status fail while commits and the index remain readable.
+        let missing_worktree = root.join(".git/missing-fixture-worktree");
+        git(
+            root,
+            &[
+                "config",
+                "core.worktree",
+                missing_worktree.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            repolens_core::git::head_commit(root).as_deref(),
+            Some(head.as_str())
+        );
+        assert!(repolens_core::git::is_commit_reachable(root, &head));
+        let repo = gix::open(root).unwrap();
+        let tree = repo.head_commit().unwrap().tree().unwrap();
+        assert!(repo
+            .diff_tree_to_tree(Some(&tree), Some(&tree), None)
+            .unwrap()
+            .is_empty());
+        let fault = repolens_core::git::list_worktree_changes(root).unwrap_err();
+        let inputs = ScanInputs::resolve(root).unwrap();
+        let plan = crate::incremental::IncrementalResolver::resolve(root, &inputs.config_hash);
+        assert!(matches!(
+            plan.mode,
+            crate::incremental::ScanMode::Incremental
+        ));
+        assert!(
+            before["nextBase"].is_string(),
+            "a valid incremental base must exist"
+        );
+        let result = ScanService::new().run(root, force_full, 100);
+        let after = git_read_observe(
+            if force_full {
+                "status-failure-forced-full"
+            } else {
+                "status-failure"
+            },
+            root,
+            &before,
+            &result,
+            &format!("{fault:#}"),
+        );
+        let storage_after = git_read_storage_bytes(root);
+        fs::write(config_path, config_bytes).unwrap();
+        let matches = git_read_matches_full_reference(
+            root,
+            Path::new(after["session"]["activePackPath"].as_str().unwrap()),
+        );
+
+        assert!(result.is_err(), "unknown status must stop before activating a pack; reference matches={matches}; observed={after}");
+        assert_eq!(
+            storage_before, storage_after,
+            "failure must leave session, memory and all packs byte-identical"
+        );
+        assert_eq!(before, after);
+        git_read_assert_recovery(root, &base, true);
+    }
+
+    #[test]
+    fn git_read_worktree_status_failure_preserves_trusted_snapshot() {
+        git_read_status_failure(false);
+    }
+
+    #[test]
+    fn git_read_forced_full_status_failure_cannot_create_clean_baseline() {
+        git_read_status_failure(true);
+    }
+
+    #[test]
+    fn git_read_committed_diff_failure_preserves_trusted_snapshot() {
+        let dir = committed_repo_with_base_scan();
+        let root = dir.path();
+        repolens_memory::store::MemoryStore::save(root, &repolens_memory::store::empty_graph(root))
+            .unwrap();
+        let initial = git_read_state(root);
+        eprintln!("GIT_READ_INITIAL {initial}");
+        let base = PathBuf::from(initial["session"]["activePackPath"].as_str().unwrap());
+        let base_commit = repolens_core::git::head_commit(root).unwrap();
+        let old_subtree = git_stdout(root, &["rev-parse", "HEAD:src"]);
+        fs::write(root.join("src/a.rs"), "pub fn alpha() -> u32 { 200 }\n").unwrap();
+        git(root, &["add", "src/a.rs"]);
+        git(root, &["commit", "-q", "-m", "second version"]);
+        let head = repolens_core::git::head_commit(root).unwrap();
+        assert_ne!(head, base_commit);
+        let before = git_read_state(root);
+        let storage_before = git_read_storage_bytes(root);
+
+        let object_path = root
+            .join(".git/objects")
+            .join(&old_subtree[..2])
+            .join(&old_subtree[2..]);
+        let object_bytes = fs::read(&object_path).unwrap();
+        fs::remove_file(&object_path).unwrap(); // disposable fixture: missing old src tree
+        assert_eq!(
+            repolens_core::git::head_commit(root).as_deref(),
+            Some(head.as_str())
+        );
+        assert!(repolens_core::git::is_commit_reachable(root, &base_commit));
+        let status = repolens_core::git::list_worktree_changes(root).unwrap();
+        assert!(status.changed.is_empty() && status.deleted.is_empty());
+        let repo = gix::open(root).unwrap();
+        let base_id = gix::hash::ObjectId::from_hex(base_commit.as_bytes()).unwrap();
+        let base_tree = repo.find_commit(base_id).unwrap().tree().unwrap();
+        let head_tree = repo.head_commit().unwrap().tree().unwrap();
+        let fault = repo
+            .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)
+            .unwrap_err();
+        let inputs = ScanInputs::resolve(root).unwrap();
+        let plan = crate::incremental::IncrementalResolver::resolve(root, &inputs.config_hash);
+        assert!(matches!(
+            plan.mode,
+            crate::incremental::ScanMode::Incremental
+        ));
+        let result = ScanService::new().run(root, false, 100);
+        let after = git_read_observe(
+            "committed-diff-failure",
+            root,
+            &before,
+            &result,
+            &format!("{fault:#}"),
+        );
+        let storage_after = git_read_storage_bytes(root);
+        fs::write(object_path, object_bytes).unwrap();
+        let matches = git_read_matches_full_reference(
+            root,
+            Path::new(after["session"]["activePackPath"].as_str().unwrap()),
+        );
+
+        assert!(result.is_err(), "incomplete diff must stop before activating a pack; reference matches={matches}; observed={after}");
+        assert_eq!(
+            storage_before, storage_after,
+            "failure must not create or activate an incomplete pack"
+        );
+        assert_eq!(before, after);
+        git_read_assert_recovery(root, &base, false);
     }
 
     /// Two scans in the same second used to share one pack directory; the

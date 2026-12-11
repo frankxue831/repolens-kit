@@ -11,7 +11,12 @@ fn bin() -> &'static str {
 const README_PARA: &str = "Widget turns sprockets into gears, quickly and safely.";
 
 fn write_repo(root: &Path) {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join(".github/workflows")).unwrap();
     fs::write(
@@ -250,9 +255,13 @@ fn screen_without_scan() {
     let out = run(root, &["init"]);
     let l = lines(&out);
     assert_eq!(l[0], "RepoLens is set up: 6 files in .repolens/");
-    assert_eq!(l[1], "");
     assert_eq!(
-        l[2],
+        l[1],
+        "Git ignores .repolens/ via its own .gitignore; your files are unchanged."
+    );
+    assert_eq!(l[2], "");
+    assert_eq!(
+        l[3],
         "No scan yet. Run `repolens scan` first to see findings."
     );
     assert!(!out.contains("Top findings"));
@@ -286,7 +295,7 @@ fn screen_after_scan_lists_findings_in_order() {
         .iter()
         .position(|x| x.starts_with("The last scan (pack-"))
         .expect(&out);
-    assert_eq!(i, 2, "findings come right after the status line: {out}");
+    assert_eq!(i, 3, "findings come right after the Git status line: {out}");
     let rows: Vec<&str> = l
         .iter()
         .copied()

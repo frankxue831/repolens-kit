@@ -450,7 +450,7 @@ impl IncrementalExecutor {
 
         // 6. Write merged pack
         let head_commit = repolens_core::git::head_commit(root).unwrap_or_default();
-        let worktree_dirty = repolens_core::git::is_worktree_dirty(root);
+        let worktree_dirty = repolens_core::git::is_worktree_dirty(root)?;
 
         let now = OffsetDateTime::now_utc();
         let pack_dir = RepoStoragePaths::create_pack_dir(root, now)?;
