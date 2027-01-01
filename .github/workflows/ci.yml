@@ -14,7 +14,7 @@ on:
     # validate against the new workflow definition.
     #
     # Test-input and compile-time-input paths -- any of these being
-    # touched must trigger `cargo test --workspace` because the test
+    # touched must trigger `cargo test --locked --workspace` because the test
     # or build consumes the file directly.
     #
     # Per CLAUDE.md "Test Fixtures" and grep'd `include_str!` calls:
@@ -83,7 +83,7 @@ jobs:
     # push events; `pull_request.title` on PR events. Each `contains()`
     # returns false when its field is null, so the AND-chain correctly
     # gates both event types without separate jobs.
-    if: |
+    if: &run_ci |
       !contains(github.event.head_commit.message, '[skip ci]') &&
       !contains(github.event.head_commit.message, '[ci skip]') &&
       !contains(github.event.head_commit.message, '[skip actions]') &&
@@ -123,10 +123,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: Repeat flaky regression tests (100 iterations)
         shell: bash
@@ -138,7 +138,7 @@ jobs:
           trap 'rm -f "$test_output"' EXIT
 
           run_one_test() {
-            cargo test "$@" 2>&1 | tee "$test_output"
+            cargo test --locked "$@" 2>&1 | tee "$test_output"
             if ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$test_output"; then
               echo "Expected exactly one passing test, with none failed or ignored" >&2
               exit 1
@@ -151,3 +151,23 @@ jobs:
             run_one_test -p repolens-app --test bootstrap_runtime_test loser_abort_does_not_delete_newer_markers_after_winner_finishes -- --exact
           done
           echo "Both regression tests passed all 100 iterations"
+
+  msrv:
+    name: Check minimum Rust version
+    if: *run_ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Match workspace.package.rust-version even if a rust-toolchain file is added.
+      RUSTUP_TOOLCHAIN: "1.88.0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install minimum Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - name: Check all workspace targets
+        run: |
+          rustc --version
+          cargo check --locked --workspace --all-targets
