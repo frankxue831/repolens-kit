@@ -228,6 +228,7 @@ mod tests {
             target: target.to_string(),
             edge_type: edge_type.to_string(),
             detail: detail.map(|d| d.to_string()),
+            source_line: None,
         }
     }
 

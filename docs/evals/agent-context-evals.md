@@ -49,6 +49,15 @@ so `get_callers` for `src/helper.rs` can be empty. If `src/main.rs` declares
 returns a `calls` edge from `src/main.rs`. Repeated calls from that file
 share one edge per source, target and type.
 
+For resolved Rust `imports` and `calls`, `sourceLine` points to the one-based
+start of the import declaration or call expression in the **source file**.
+All entries in a grouped `use` share the declaration's starting line. In the
+example above the call is on line 4 of `src/main.rs`, while the function is
+declared on line 1 of `src/helper.rs`. Each edge reports one representative
+location, the first resolved occurrence. Use the source to find additional
+call sites. `get_graph`, `get_callers` and `get_dependencies` omit the field
+for older packs and edges without a recorded location.
+
 Check each entry's `edgeType`. Only `calls` indicates a call. Other
 [edge types](../../crates/repolens-core/src/model/graph.rs) include `imports`,
 `type_import`, `extends`, `implements`, `type_ref` and `declares`.

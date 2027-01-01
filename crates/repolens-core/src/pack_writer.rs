@@ -312,6 +312,7 @@ mod tests {
                 target: "src/lib.rs".to_string(),
                 edge_type: "imports".to_string(),
                 detail: Some("Config".to_string()),
+                source_line: None,
             }],
         };
 

@@ -196,6 +196,7 @@ fn extract_embeddings_from_struct(
                                         rel_type: "extends".to_string(),
                                         target_name: type_name.clone(),
                                         detail: type_name,
+                                        source_line: None,
                                     });
                                 }
                             }
@@ -244,6 +245,7 @@ fn make_import_rel(import_path: &str) -> Option<Relationship> {
         rel_type: "imports".to_string(),
         target_name: import_path.to_string(),
         detail: import_path.to_string(),
+        source_line: None,
     })
 }
 

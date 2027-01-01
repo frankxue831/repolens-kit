@@ -510,11 +510,12 @@ fn use_as_alias() {
 #[test]
 fn nested_use_groups() {
     let mut f = tempfile::NamedTempFile::with_suffix(".rs").unwrap();
-    writeln!(f, "use crate::a::{{b::{{C, D}}, e::F}};").unwrap();
+    writeln!(f, "\nuse crate::a::{{\n    b::{{C, D}},\n    e::F,\n}};").unwrap();
     let ext = RustRelationshipExtractor::new();
     let rels = ext.extract(f.path());
     let imports: Vec<_> = rels.iter().filter(|r| r.rel_type == "imports").collect();
     assert_eq!(imports.len(), 3, "imports: {imports:?}");
+    assert!(imports.iter().all(|r| r.source_line == Some(2)));
     let details: Vec<_> = imports.iter().map(|r| r.detail.as_str()).collect();
     assert!(details.contains(&"crate::a::b::C"), "details: {details:?}");
     assert!(details.contains(&"crate::a::b::D"), "details: {details:?}");
@@ -771,9 +772,11 @@ fn same_named_functions_in_different_modules_both_survive_dedup() {
 #[test]
 fn nested_calls_in_arguments_are_collected() {
     let mut f = tempfile::NamedTempFile::with_suffix(".rs").unwrap();
-    writeln!(f, "fn main() {{\n    outer(inner());\n}}").unwrap();
+    writeln!(f, "fn main() {{\n    outer(\n        inner()\n    );\n}}").unwrap();
     let ext = RustRelationshipExtractor::new();
     let rels = ext.extract(f.path());
     let calls: Vec<_> = rels.iter().filter(|r| r.rel_type == "calls").collect();
     assert_eq!(calls.len(), 2, "outer and inner: {calls:?}");
+    assert_eq!(calls[0].source_line, Some(2));
+    assert_eq!(calls[1].source_line, Some(3));
 }
