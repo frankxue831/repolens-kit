@@ -20,8 +20,9 @@ pub fn now() -> OffsetDateTime {
         .unwrap_or_else(OffsetDateTime::now_utc)
 }
 
-/// True when [`CLOCK_OVERRIDE_ENV`] holds a valid timestamp. Callers treat
-/// this as a "what if" clock and must not persist anything derived from it.
+/// True when [`CLOCK_OVERRIDE_ENV`] holds a valid timestamp. Recall and
+/// summary simulate reads without writing back. Explicit saves and scan
+/// grounding refreshes still update the store using the pinned time.
 pub fn is_overridden() -> bool {
     std::env::var(CLOCK_OVERRIDE_ENV)
         .ok()

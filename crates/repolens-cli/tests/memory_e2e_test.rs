@@ -171,6 +171,33 @@ fn find<'a>(results: &'a [serde_json::Value], id: &str) -> Option<&'a serde_json
 const T0: &str = "2026-01-01T00:00:00Z";
 const T60: &str = "2026-03-02T00:00:00Z"; // T0 + 60 days
 
+#[test]
+fn simulated_summary_uses_pinned_time_without_writing_decay_or_grounding() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_repo(root);
+    scan(root);
+    let id = Mcp::start(root, Some(T0)).memorize("auth token lifetime", &["src/auth.rs"]);
+    let path = root.join(".repolens/memory/memory.json");
+    let mut mcp = Mcp::start(root, Some(T60));
+    // Start without a grounding snapshot. After two half-lives the saved
+    // importance of 0.5 becomes 0.125. A recent decay skips that step but
+    // still selects the note, exercising the separate grounding write-back.
+    for (last_run, expected) in [(None, 0.125), (Some(T60), 0.5)] {
+        let mut graph: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        graph["lastDecayRun"] = serde_json::json!(last_run);
+        let before = serde_json::to_vec(&graph).unwrap();
+        fs::write(&path, &before).unwrap();
+        let summary = mcp.call("get_summary", serde_json::json!({"detail": "standard"}));
+        let insight = &summary["memoryInsights"][0];
+        assert_eq!(insight["id"], id, "{summary}");
+        assert_eq!(insight["importance"], expected);
+        assert_eq!(insight["groundingStatus"], "CONFIRMED");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
 /// (a) Clock-forward: a memory stored 60 days earlier ranks below an
 /// otherwise identical fresh one, with importance cut to 1/4 (two half-lives).
 #[test]
