@@ -621,14 +621,8 @@ fn run_wiki_rebuild_index(args: WikiRootArgs) -> Result<()> {
         None => resolve_root()?,
     };
 
-    let index = repolens_wiki::store::WikiStore::load_index(&root)?;
-    let tantivy = repolens_wiki::index::WikiSearchIndex::open(&root)?;
-    tantivy.rebuild(&index, &root)?;
-
-    println!(
-        "Wiki search index rebuilt: {} articles indexed",
-        index.articles.len()
-    );
+    let count = repolens_wiki::index::WikiSearchIndex::rebuild_on_disk(&root)?;
+    println!("Wiki search index rebuilt: {count} articles indexed");
     Ok(())
 }
 

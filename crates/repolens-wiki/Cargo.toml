@@ -18,7 +18,8 @@ uuid = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
 tantivy = { workspace = true }
+tempfile = { workspace = true }
+fs4 = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 rust_decimal = { workspace = true }
