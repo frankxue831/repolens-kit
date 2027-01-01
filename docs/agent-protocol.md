@@ -24,7 +24,7 @@ A good brief contains: repo overview, relevant files, conventions, prior failed 
 
 Before drafting the plan, read:
 
-- `.repolens/known-constraints.md` or the output of `get_conventions`.
+- `.repolens/known-constraints.md` when present. Use `get_conventions` for additional repository guidance.
 - Prior attempts found by searching `recall_longterm` for words such as "tried", "rolled back", "rejected" or "failed".
 - Memories with `groundingStatus` set to `CONTRADICTED`. Check the missing anchors before relying on the claim.
 
