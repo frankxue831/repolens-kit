@@ -560,7 +560,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_graph",
-        description = "Get the file dependency graph. Optionally extract a neighbor subgraph around a specific file."
+        description = "Get the full graph or the neighborhood within depth hops of file in either direction. Optional limit (1–200 nodes) keeps the nearest nodes first, breaking ties by path. Without file, limited results use path order. A limited query includes all edges between selected nodes and reports totalNodes, totalEdges, returnedNodes, returnedEdges and truncated."
     )]
     fn get_graph(
         &self,
@@ -1009,6 +1009,7 @@ impl RepoLensMcpServer {
             root: None,
             file: file.map(|f| f.to_string()),
             depth: None,
+            limit: None,
         };
         let result = self.get_graph(Parameters(params));
         extract_text(result)
@@ -1441,11 +1442,22 @@ impl RepoLensMcpServer {
     // `ok_epistemic` (unaudited default) to `ok_epistemic_graded(..., Verified)`.
 
     pub fn call_get_graph_envelope(&self, pack: &str, file: Option<&str>) -> serde_json::Value {
+        self.call_get_graph_with_options(pack, file, None, None)
+    }
+
+    pub fn call_get_graph_with_options(
+        &self,
+        pack: &str,
+        file: Option<&str>,
+        depth: Option<u32>,
+        limit: Option<usize>,
+    ) -> serde_json::Value {
         let params = tools::graph::GetGraphParams {
             pack: Some(pack.to_string()),
             root: None,
-            file: file.map(|f| f.to_string()),
-            depth: None,
+            file: file.map(str::to_string),
+            depth,
+            limit,
         };
         extract_envelope(self.get_graph(Parameters(params)))
     }
@@ -1607,6 +1619,29 @@ mod strict_params_tests {
             }),
             "mode",
         );
+    }
+
+    #[test]
+    fn get_graph_accepts_only_node_limits_from_one_to_two_hundred() {
+        use tools::graph::GetGraphParams;
+
+        for params in [json!({}), json!({"limit": 1}), json!({"limit": 200})] {
+            serde_json::from_value::<GetGraphParams>(params).unwrap();
+        }
+        for limit in [json!(0), json!(201), json!(-1), json!(1.5), json!(null)] {
+            assert!(
+                serde_json::from_value::<GetGraphParams>(json!({"limit": limit})).is_err(),
+                "invalid node limit accepted: {limit}"
+            );
+        }
+        let schema = schemars::schema_for!(GetGraphParams);
+        let limit = &schema.as_value()["properties"]["limit"];
+        assert_eq!(limit["type"], "integer");
+        assert_eq!(limit["minimum"].as_f64(), Some(1.0));
+        assert_eq!(limit["maximum"].as_f64(), Some(200.0));
+        assert!(schema.as_value()["required"]
+            .as_array()
+            .is_none_or(|fields| !fields.contains(&json!("limit"))));
     }
 
     #[test]

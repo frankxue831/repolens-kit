@@ -993,15 +993,131 @@ fn analyze_health_envelope_falls_back_when_unaudited_finding_present() {
 #[test]
 fn get_graph_returns_full_graph() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let pack_path = setup_scanned_repo(root);
-
+    let pack_path = setup_scanned_repo_with_graph(dir.path());
+    let expected: serde_json::Value =
+        serde_json::from_slice(&fs::read(Path::new(&pack_path).join("graph.json")).unwrap())
+            .unwrap();
+    assert!(!expected["edges"].as_array().unwrap().is_empty());
     let server = RepoLensMcpServer::new();
     let result = server.call_get_graph(&pack_path, None);
     let json: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(json, expected);
+}
 
-    assert!(json.get("nodes").is_some());
-    assert!(json.get("edges").is_some());
+fn write_test_graph(pack: &str, ids: &[&str], arcs: &[(&str, &str)]) -> serde_json::Value {
+    use serde_json::json;
+    let graph = json!({
+        "nodes": ids.iter().map(|id| json!({"id": id, "symbols": []})).collect::<Vec<_>>(),
+        "edges": arcs.iter().map(|(s, t)| json!({"source": s, "target": t, "type": "imports"})).collect::<Vec<_>>(),
+    });
+    fs::write(Path::new(pack).join("graph.json"), graph.to_string()).unwrap();
+    graph
+}
+
+#[test]
+fn get_graph_neighborhood_keeps_the_bridge_and_counts_only_the_requested_scope() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let pack = setup_scanned_repo(dir.path());
+    let graph = write_test_graph(
+        &pack,
+        &["a_leaf.rs", "z_bridge.rs", "start.rs", "outside.rs"],
+        &[
+            ("z_bridge.rs", "a_leaf.rs"),
+            ("start.rs", "z_bridge.rs"),
+            ("a_leaf.rs", "outside.rs"),
+        ],
+    );
+    let server = RepoLensMcpServer::new();
+    let get = |limit| server.call_get_graph_with_options(&pack, Some("start.rs"), Some(2), limit);
+    let full = get(None);
+    let nodes = graph["nodes"].as_array().unwrap();
+    let edges = graph["edges"].as_array().unwrap();
+    assert_eq!(
+        full["data"],
+        json!({"nodes": nodes[..3], "edges": edges[..2]})
+    );
+
+    let bounded = get(Some(2));
+    assert_eq!(bounded["evidenceGrade"], "derived");
+    assert_eq!(
+        bounded["data"],
+        json!({
+            "nodes": [nodes[2], nodes[1]], "edges": [edges[1]],
+            "totalNodes": 3, "totalEdges": 2,
+            "returnedNodes": 2, "returnedEdges": 1, "truncated": true
+        })
+    );
+    let focus = get(Some(1));
+    assert_eq!(focus["data"]["nodes"], json!([nodes[2]]));
+    assert_eq!(focus["data"]["edges"], json!([]));
+    let all = get(Some(200));
+    assert_eq!(all["data"]["truncated"], false);
+    assert_eq!(all["data"]["returnedNodes"], 3);
+    assert_eq!(all["data"]["edges"], full["data"]["edges"]);
+}
+
+#[test]
+fn get_graph_breaks_ties_across_branches_in_both_directions() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let pack = setup_scanned_repo(dir.path());
+    // Visiting "a" before "b" discovers "z" before "y". Selection must
+    // compare paths across the whole distance level, not within one branch.
+    let graph = write_test_graph(
+        &pack,
+        &["z", "y", "start", "b", "a"],
+        &[("z", "a"), ("start", "b"), ("b", "y"), ("a", "start")],
+    );
+    let server = RepoLensMcpServer::new();
+    let get = || server.call_get_graph_with_options(&pack, Some("start"), Some(2), Some(4));
+    let first = get();
+    let nodes = graph["nodes"].as_array().unwrap();
+    let edges = graph["edges"].as_array().unwrap();
+    assert_eq!(
+        first["data"]["nodes"],
+        json!([nodes[2], nodes[4], nodes[3], nodes[1]])
+    );
+    assert_eq!(first["data"]["edges"], json!(edges[1..]));
+    assert_eq!(get()["data"], first["data"]);
+}
+
+#[test]
+fn get_graph_limit_bounds_nodes_but_retains_all_edges_between_them() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let pack = setup_scanned_repo(dir.path());
+    let ids = ["e", "d", "c", "b", "a"];
+    let mut arcs = Vec::new();
+    for from in ids {
+        for to in ids {
+            if from != to {
+                arcs.push((from, to));
+            }
+        }
+    }
+    let graph = write_test_graph(&pack, &ids, &arcs);
+    let server = RepoLensMcpServer::new();
+    let bounded = server.call_get_graph_with_options(&pack, None, None, Some(3));
+    let nodes = graph["nodes"].as_array().unwrap();
+    let edges: Vec<_> = graph["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| {
+            let selected = &ids[2..];
+            selected.contains(&edge["source"].as_str().unwrap())
+                && selected.contains(&edge["target"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        bounded["data"],
+        json!({
+            "nodes": [nodes[4], nodes[3], nodes[2]], "edges": edges,
+            "totalNodes": 5, "totalEdges": 20,
+            "returnedNodes": 3, "returnedEdges": 6, "truncated": true
+        })
+    );
 }
 
 #[test]

@@ -20,6 +20,8 @@ use crate::epistemic::*;
 use crate::err_json;
 use crate::triage;
 
+const MAX_GRAPH_NODES: usize = 200;
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetGraphParams {
@@ -31,8 +33,105 @@ pub struct GetGraphParams {
         description = "File path to extract neighbor subgraph for (optional — omit for full graph)"
     )]
     pub file: Option<String>,
-    #[schemars(description = "BFS depth for neighbor extraction (default 1)")]
+    #[schemars(description = "Hops in either direction from file (default and minimum 1)")]
     pub depth: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "graph_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(
+        with = "usize",
+        range(min = 1, max = MAX_GRAPH_NODES),
+        description = "Maximum nodes, including the focus file. Omit for the full requested scope. Only integers from 1 to 200 are accepted. Does not cap edges or bytes."
+    )]
+    pub limit: Option<usize>,
+}
+
+// Only omission means unbounded. A malformed limit must never expand a request.
+fn graph_limit<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<usize>, D::Error> {
+    let limit = usize::deserialize(de)?;
+    if !(1..=MAX_GRAPH_NODES).contains(&limit) {
+        return Err(serde::de::Error::custom("limit must be between 1 and 200"));
+    }
+    Ok(Some(limit))
+}
+
+/// Traverse the entire requested neighborhood for exact totals. Each edge
+/// contributes two possible hops, regardless of its dependency direction.
+fn graph_distances<'a>(graph: &'a FileGraph, file: &'a str, depth: u32) -> HashMap<&'a str, u32> {
+    let mut neighbors: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &graph.edges {
+        neighbors
+            .entry(&edge.source)
+            .or_default()
+            .push(&edge.target);
+        neighbors
+            .entry(&edge.target)
+            .or_default()
+            .push(&edge.source);
+    }
+    let mut distances = HashMap::from([(file, 0)]);
+    let mut queue = VecDeque::from([file]);
+    while let Some(id) = queue.pop_front() {
+        let distance = distances[id];
+        if distance >= depth {
+            continue;
+        }
+        if let Some(adjacent) = neighbors.get(id) {
+            for &next in adjacent {
+                if let std::collections::hash_map::Entry::Vacant(entry) = distances.entry(next) {
+                    entry.insert(distance + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    distances
+}
+
+fn graph_response(graph: &FileGraph, params: &GetGraphParams) -> serde_json::Value {
+    if params.file.is_none() && params.limit.is_none() {
+        return serde_json::json!(graph);
+    }
+    let distances = params
+        .file
+        .as_deref()
+        .map(|file| graph_distances(graph, file, params.depth.unwrap_or(1).max(1)));
+    let in_scope = |id: &str| distances.as_ref().is_none_or(|d| d.contains_key(id));
+    let mut nodes: Vec<_> = graph.nodes.iter().filter(|n| in_scope(&n.id)).collect();
+    let mut edges: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|e| in_scope(&e.source) && in_scope(&e.target))
+        .collect();
+    let Some(limit) = params.limit else {
+        // Preserve pack order and the original response shape for existing clients.
+        return serde_json::json!({ "nodes": nodes, "edges": edges });
+    };
+
+    let total_nodes = nodes.len();
+    let total_edges = edges.len();
+    // Every shortest-path predecessor is closer than its successor. Taking
+    // a prefix in distance order keeps the path even when a level is split.
+    nodes.sort_unstable_by_key(|n| {
+        (
+            distances.as_ref().map_or(0, |d| d[n.id.as_str()]),
+            n.id.as_str(),
+        )
+    });
+    nodes.truncate(limit);
+    let selected: HashSet<_> = nodes.iter().map(|n| n.id.as_str()).collect();
+    edges.retain(|e| selected.contains(e.source.as_str()) && selected.contains(e.target.as_str()));
+    serde_json::json!({
+        "nodes": nodes,
+        "edges": edges,
+        "totalNodes": total_nodes,
+        "totalEdges": total_edges,
+        "returnedNodes": nodes.len(),
+        "returnedEdges": edges.len(),
+        "truncated": nodes.len() < total_nodes || edges.len() < total_edges,
+    })
 }
 
 pub fn handle_get_graph(
@@ -45,6 +144,7 @@ pub fn handle_get_graph(
         root = ?params.root,
         file = ?params.file,
         depth = ?params.depth,
+        limit = ?params.limit,
         "get_graph: entry"
     );
 
@@ -75,65 +175,11 @@ pub fn handle_get_graph(
         return err_json("graph.json not found in pack");
     };
 
-    let response = if let Some(ref file) = params.file {
-        // BFS subgraph extraction
-        let depth = params.depth.unwrap_or(1).max(1) as usize;
-        info!(file = %file, depth = depth, "get_graph: extracting neighbor subgraph");
-
-        let mut visited: HashSet<String> = HashSet::new();
-        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-
-        visited.insert(file.clone());
-        queue.push_back((file.clone(), 0));
-
-        while let Some((node_id, current_depth)) = queue.pop_front() {
-            if current_depth >= depth {
-                continue;
-            }
-            // Follow edges in both directions
-            for edge in &graph.edges {
-                if edge.source == node_id && !visited.contains(&edge.target) {
-                    visited.insert(edge.target.clone());
-                    queue.push_back((edge.target.clone(), current_depth + 1));
-                }
-                if edge.target == node_id && !visited.contains(&edge.source) {
-                    visited.insert(edge.source.clone());
-                    queue.push_back((edge.source.clone(), current_depth + 1));
-                }
-            }
-        }
-
-        // Filter nodes and edges
-        let nodes: Vec<_> = graph
-            .nodes
-            .iter()
-            .filter(|n| visited.contains(&n.id))
-            .collect();
-        let edges: Vec<_> = graph
-            .edges
-            .iter()
-            .filter(|e| visited.contains(&e.source) && visited.contains(&e.target))
-            .collect();
-
-        info!(
-            elapsed_ms = %start.elapsed().as_millis(),
-            node_count = nodes.len(),
-            edge_count = edges.len(),
-            "get_graph: subgraph exit"
-        );
-        serde_json::json!({ "nodes": nodes, "edges": edges })
-    } else {
-        info!(
-            elapsed_ms = %start.elapsed().as_millis(),
-            node_count = graph.nodes.len(),
-            edge_count = graph.edges.len(),
-            "get_graph: full graph exit"
-        );
-        serde_json::json!({ "nodes": graph.nodes, "edges": graph.edges })
-    };
+    let response = graph_response(&graph, &params);
+    info!(elapsed_ms = %start.elapsed().as_millis(), "get_graph: exit");
 
     let pid = pack_id_from_dir(&pack_dir);
-    // evidenceGrade: Derived — the no-`file` path returns graph.json verbatim
+    // evidenceGrade: Derived — the unbounded no-`file` path returns graph.json verbatim
     // (verified by the import-edges and declares/cycles/orphans catalogues),
     // but the file-scoped path runs a bidirectional BFS neighbour walk whose
     // output has no invariant coverage. One handler, two modes: take the
