@@ -2,9 +2,10 @@
 //!
 //! Shared by the MCP tools `memorize_insight` / `recall_longterm` /
 //! `forget_insight` and the CLI commands `repolens memory save` / `recall` /
-//! `list` / `delete`, so both front ends store, decay, score, ground and
+//! `list` / `forget`, so both front ends store, decay, score, ground and
 //! select memories the same way.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -213,12 +214,36 @@ pub struct RecallOutcome {
     pub hits: Vec<RecallHit>,
     pub total: usize,
     pub decay_ran: bool,
-    /// Memories that would have matched this query and filters but were
-    /// deleted by this recall's decay run because they faded (#14).
-    pub removed: usize,
+    /// Faded matches for this query, type and tags, before the result limit.
+    pub hidden: usize,
     /// Pack used for grounding, if any.
     pub pack_dir: Option<PathBuf>,
     pub now: OffsetDateTime,
+}
+
+/// Project the graph as recall would see it, preserving order and identity.
+/// Briefs and keyword deletion can use this view without saving any changes.
+/// Only a simulated recall reassesses anchors before the pending decay.
+pub fn preview_recall<'g>(
+    graph: &'g MemoryGraph,
+    pack: Option<&PackIndex>,
+    now: OffsetDateTime,
+) -> Cow<'g, MemoryGraph> {
+    let mut view = Cow::Borrowed(graph);
+    if repolens_memory::clock::is_overridden() {
+        for node in &mut view.to_mut().nodes {
+            if !node.anchors.is_empty() {
+                node.last_grounding =
+                    Some(grounding::assess_grounding(node, pack).grounding_status);
+                node.last_grounded_at = Some(now);
+            }
+        }
+    }
+    if MemoryDecayEngine::should_run(&view, now) {
+        Cow::Owned(MemoryDecayEngine::decay(&view, now))
+    } else {
+        view
+    }
 }
 
 /// Recall memories matching `req.query`: lazily decay the graph, score,
@@ -242,78 +267,29 @@ pub fn recall(
     // With REPOLENS_CLOCK_OVERRIDE set, recall is a read-only "what if":
     // decay and grounding are computed on a copy and nothing is written.
     let read_only = repolens_memory::clock::is_overridden();
-    let pack_index_ref = pack.as_ref().map(|(_, idx)| idx);
-
-    let mut working = if read_only {
-        let mut g = guard.graph().clone();
-        // Ground every node first so decay sees current anchors (the
-        // confirmed-anchor floor) without relying on persisted state.
-        let assessed: Vec<(String, GroundingStatus)> = g
-            .nodes
-            .iter()
-            .filter(|n| !n.anchors.is_empty())
-            .map(|n| {
-                (
-                    n.id.clone(),
-                    grounding::assess_grounding(n, pack_index_ref).grounding_status,
-                )
-            })
-            .collect();
-        for (id, status) in assessed {
-            grounding::record_grounding(&mut g, &id, status, now);
-        }
-        Some(g)
-    } else {
-        None
-    };
-
-    let tag_filter: Option<Vec<String>> = req
-        .tags
-        .map(|t| t.into_iter().map(|s| s.to_lowercase()).collect());
-    let query_tokens = tokenize(&req.query);
-    let matches_query = |n: &MemoryNode| {
-        type_filter.as_ref().is_none_or(|tf| &n.memory_type == tf)
-            && tag_filter.as_ref().is_none_or(|required| {
-                let node_tags: BTreeSet<String> = n.tags.iter().map(|t| t.to_lowercase()).collect();
-                required.iter().all(|rt| node_tags.contains(rt))
-            })
-            && keyword_score(&query_tokens, n) > 0.0
-    };
-    let matched_before: BTreeSet<String> = working
-        .as_ref()
-        .unwrap_or_else(|| guard.graph())
-        .nodes
-        .iter()
-        .filter(|n| matches_query(n))
-        .map(|n| n.id.clone())
-        .collect();
-
-    // Lazy decay: run if never run or more than an hour old.
-    let decay_ran =
-        MemoryDecayEngine::should_run(working.as_ref().unwrap_or_else(|| guard.graph()), now);
-    if decay_ran {
-        if let Some(g) = working.as_mut() {
-            *g = MemoryDecayEngine::decay(g, now);
+    let pack_index = pack.as_ref().map(|(_, idx)| idx);
+    let decay_ran = MemoryDecayEngine::should_run(guard.graph(), now);
+    let preview = preview_recall(guard.graph(), pack_index, now);
+    let mut simulated = None;
+    if let Cow::Owned(graph) = preview {
+        if read_only {
+            simulated = Some(graph);
         } else {
-            let decayed = MemoryDecayEngine::decay(guard.graph(), now);
-            *guard.graph_mut() = decayed;
+            *guard.graph_mut() = graph;
             if let Err(e) = guard.save() {
                 // Non-fatal: continue with the decayed in-memory graph.
                 info!(error = %e, "memory recall: failed to save after decay");
             }
         }
     }
-    let graph_view: &MemoryGraph = match working.as_ref() {
-        Some(g) => g,
-        None => guard.graph(),
-    };
+    let graph_view = simulated.as_ref().unwrap_or_else(|| guard.graph());
 
+    let tag_filter: Option<Vec<String>> = req
+        .tags
+        .map(|t| t.into_iter().map(|s| s.to_lowercase()).collect());
+    let query_tokens = tokenize(&req.query);
     let min_importance = req.min_importance.unwrap_or(0.0);
-    let removed = matched_before
-        .iter()
-        .filter(|id| !graph_view.nodes.iter().any(|n| &n.id == *id))
-        .count();
-
+    let mut hidden = 0;
     let mut scored: Vec<(&MemoryNode, f64)> = graph_view
         .nodes
         .iter()
@@ -324,9 +300,17 @@ pub fn recall(
                 required.iter().all(|rt| node_tags.contains(rt))
             })
         })
-        .filter(|n| n.importance >= min_importance)
-        .map(|n| (n, keyword_score(&query_tokens, n)))
-        .filter(|(n, ks)| ks * n.importance as f64 > 0.0)
+        .filter_map(|n| {
+            let score = keyword_score(&query_tokens, n);
+            if score <= 0.0 {
+                return None;
+            }
+            if MemoryDecayEngine::is_faded(n) {
+                hidden += 1;
+                return None;
+            }
+            (n.importance >= min_importance).then_some((n, score))
+        })
         .collect();
 
     // Sort: score desc, importance desc, id asc.
@@ -344,7 +328,6 @@ pub fn recall(
     });
 
     let total = scored.len();
-    let pack_index = pack.as_ref().map(|(_, idx)| idx);
     let hits: Vec<RecallHit> = scored
         .into_iter()
         .take(limit)
@@ -383,7 +366,7 @@ pub fn recall(
         hits,
         total,
         decay_ran,
-        removed,
+        hidden,
         pack_dir: pack.map(|(p, _)| p),
         now,
     })
@@ -1178,10 +1161,8 @@ mod tests {
         }
     }
 
-    /// #14: a live recall whose decay run deletes a faded match says so
-    /// once (counting only matches for this query and type), then can't.
     #[test]
-    fn live_recall_reports_matches_its_decay_run_removed() {
+    fn live_recall_counts_only_matching_faded_notes_even_between_decay_runs() {
         let d = tempfile::tempdir().unwrap();
         for (content, t) in [
             ("ghost decision note", "DECISION"),
@@ -1225,10 +1206,14 @@ mod tests {
         let first = ask(Some("DECISION"));
         assert!(first.decay_ran);
         assert!(first.hits.is_empty());
-        assert_eq!(first.removed, 1, "only the DECISION match counts");
-        // Deleted for real: nothing left to report on the next run.
-        assert!(MemoryStore::load(d.path()).unwrap().nodes.is_empty());
-        assert_eq!(ask(None).removed, 0);
+        assert_eq!(first.hidden, 1, "only the DECISION match counts");
+        let again = ask(None);
+        assert!(!again.decay_ran);
+        assert_eq!(again.hidden, 2);
+        assert_eq!(again.total, 0);
+        let saved = MemoryStore::load(d.path()).unwrap();
+        assert_eq!(saved.nodes.len(), 3, "even unrelated faded notes survive");
+        assert!(saved.nodes.iter().all(|n| n.access_count == 0));
     }
 
     /// #14: the score terms come from the decayed state: importance

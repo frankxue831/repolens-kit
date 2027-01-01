@@ -36,6 +36,7 @@ use repolens_core::atomic_write::write_atomic;
 use repolens_core::model::evidence::EvidenceFinding;
 use repolens_core::session::SessionStore;
 use repolens_core::storage::RepoStoragePaths;
+use repolens_memory::store::MemoryStore;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -267,15 +268,22 @@ fn load_task_match(repo_root: &Path, task: Option<&str>) -> TaskMatch {
     if task.is_none() {
         return TaskMatch::NoTask;
     }
-    let entries = crate::findings::resolve_findings_pack(repo_root, None)
+    let pack = crate::findings::resolve_findings_pack(repo_root, None)
         .ok()
-        .and_then(|dir| repolens_core::pack_reader::PackReader::read(&dir).ok())
-        .map(|idx| idx.entries)
+        .and_then(|dir| repolens_core::pack_reader::PackReader::read(&dir).ok());
+    let entries = pack
+        .as_ref()
+        .map(|idx| idx.entries.as_slice())
         .unwrap_or_default();
-    let notes = repolens_memory::store::MemoryStore::load(repo_root)
-        .map(|g| g.nodes)
-        .unwrap_or_default();
-    task_match::match_task(task, &entries, &notes)
+    let Ok(graph) = MemoryStore::load(repo_root) else {
+        return task_match::match_task(task, entries, &[]);
+    };
+    let preview = repolens_app::memory_ops::preview_recall(
+        &graph,
+        pack.as_ref(),
+        repolens_memory::clock::now(),
+    );
+    task_match::match_task(task, entries, &preview.nodes)
 }
 
 /// Local UTC offset (seconds) in effect at `at`, via the system time zone.

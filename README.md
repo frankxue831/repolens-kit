@@ -95,9 +95,9 @@ REPOLENS_CLOCK_OVERRIDE=$(date -u -d '+21 days' +%FT%TZ) repolens memory recall 
 
 Scores, memory text and ids are left out here; run the command to see how far each memory has faded.
 
-A memory tied to a file that still exists stops fading at a minimum. Rarely used memories are eventually pruned, and recall tells you when a match was removed this way.
+A confirmed file anchor keeps a memory above a minimum importance. Below 0.05, a memory drops out of recall, summaries and task briefs. Its text, id and links stay in the store. CLI recall reports hidden matches, and `repolens memory list` shows every saved memory. To remove a hidden memory, confirm deletion by id. MCP `forget_insight` skips hidden memories in keyword searches, even with confirmation.
 
-<sub>`REPOLENS_CLOCK_OVERRIDE` is a test hook that pretends time has passed; a recall with it set saves nothing. You don't need it in normal use. On macOS, use `date -u -v+21d +%FT%TZ`. Output from an 80-column terminal; your ids and pack id will differ.</sub>
+<sub>`REPOLENS_CLOCK_OVERRIDE` is a test hook that pretends time has passed. Simulated recall and summaries save nothing. Saving a memory or refreshing its grounding during a scan can still write the pinned time. You don't need the override in normal use. On macOS, use `date -u -v+21d +%FT%TZ`. Output is from an 80-column terminal. Your ids and pack id will differ.</sub>
 
 `repolens state` then shows what's stored:
 

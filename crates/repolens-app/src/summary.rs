@@ -239,11 +239,11 @@ fn load_and_select_memory(
     insights
 }
 
-/// Tier-aware memory selection from the full graph.
+/// Tier-aware selection excludes faded memories before ranking.
 ///
 /// Compact and Standard tiers filter to memories with at least one anchor
 /// that resolves against `pack` and rank by `importance` descending. Full
-/// tier keeps all memories and ranks by `importance * bonus`, where bonus is
+/// tier keeps all visible memories and ranks by `importance * bonus`, where bonus is
 /// `1.5` when at least one anchor resolves and `1.0` otherwise.
 pub(crate) fn select_memory_insights(
     graph: &MemoryGraph,
@@ -261,6 +261,7 @@ pub(crate) fn select_memory_insights(
         .nodes
         .iter()
         .enumerate()
+        .filter(|(_, node)| !MemoryDecayEngine::is_faded(node))
         .map(|(idx, node)| {
             let assessment = assess_grounding(node, Some(pack));
             let resolved = !assessment.found_anchors.is_empty();

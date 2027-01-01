@@ -12,6 +12,8 @@ use rmcp::{model::CallToolResult, ErrorData as McpError};
 use repolens_app::discover::PackResolver;
 use repolens_app::memory_ops::{self, keyword_score, tokenize};
 use repolens_core::model::memory::{GroundingStatus, MemoryGraph, MemoryNode, MemoryType};
+use repolens_core::pack_reader::PackIndex;
+use repolens_memory::decay::MemoryDecayEngine;
 use repolens_memory::store::{self, MemoryStore};
 
 use crate::epistemic::*;
@@ -93,7 +95,7 @@ pub struct ForgetInsightParams {
     )]
     pub id: Option<String>,
 
-    #[schemars(description = "Keyword query to find memories to delete")]
+    #[schemars(description = "Keyword query for visible memories. Use an ID for a faded memory.")]
     pub query: Option<String>,
 
     #[schemars(description = "Set true to actually delete (default false = dry-run)")]
@@ -286,6 +288,7 @@ pub fn handle_recall_longterm(
 /// dry run as well as a confirmed delete.
 fn forget_matches(
     graph: &MemoryGraph,
+    pack: Option<&PackIndex>,
     id: Option<&str>,
     query: &str,
 ) -> Result<Vec<(String, String)>, String> {
@@ -311,10 +314,19 @@ fn forget_matches(
     }
 
     let query_tokens = tokenize(query);
+    let preview = memory_ops::preview_recall(graph, pack, repolens_memory::clock::now());
+    // Decay preserves node order. A new grounding floor may lift a faded
+    // note in the preview alone. Require visibility in both snapshots.
     let mut scored: Vec<(&MemoryNode, f64)> = graph
         .nodes
         .iter()
-        .map(|n| {
+        .zip(&preview.nodes)
+        .filter(|(stored, projected)| {
+            stored.id == projected.id
+                && !MemoryDecayEngine::is_faded(stored)
+                && !MemoryDecayEngine::is_faded(projected)
+        })
+        .map(|(n, _)| {
             let ks = keyword_score(&query_tokens, n);
             (n, ks)
         })
@@ -356,7 +368,17 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
             return err_json(&format!("Failed to load memory graph: {e}"));
         }
     };
-    let matches = match forget_matches(&graph, id, query) {
+    // Resolve once for both selections. Only simulated keyword queries
+    // need a pack to assess current anchors before decay.
+    let pack = if id.is_none() && repolens_memory::clock::is_overridden() {
+        PackResolver::new()
+            .resolve(None, Some(&params.root))
+            .ok()
+            .map(|(_, pack)| pack)
+    } else {
+        None
+    };
+    let matches = match forget_matches(&graph, pack.as_ref(), id, query) {
         Ok(m) => m,
         Err(e) => return err_json(&e),
     };
@@ -400,7 +422,7 @@ pub fn handle_forget_insight(params: ForgetInsightParams) -> Result<CallToolResu
                 return err_json(&format!("Failed to load memory graph: {e}"));
             }
         };
-        let m = match forget_matches(g.graph(), id, query) {
+        let m = match forget_matches(g.graph(), pack.as_ref(), id, query) {
             Ok(m) => m,
             Err(e) => return err_json(&e),
         };

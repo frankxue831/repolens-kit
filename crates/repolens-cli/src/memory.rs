@@ -1,4 +1,4 @@
-//! `repolens memory save` / `recall` / `list` / `delete`: CLI front end for
+//! `repolens memory save` / `recall` / `list` / `forget`: CLI front end for
 //! the typed memory graph (`.repolens/memory/memory.json`). Thin wrappers
 //! over `repolens_app::memory_ops`, the same code the MCP tools
 //! `memorize_insight`, `recall_longterm` and `forget_insight` use.
@@ -209,9 +209,9 @@ fn run_recall(a: RecallArgs) -> Result<()> {
                     a.query
                 ),
             );
-        } else if out.removed > 0 {
+        } else if out.hidden > 0 {
             say("", &format!("No memory to show for \"{}\".", a.query));
-            say("", &removed_line(out.removed, false));
+            say("", &hidden_line(out.hidden, false));
         } else {
             say("", &format!("No saved memory matches \"{}\".", a.query));
         }
@@ -262,9 +262,9 @@ fn run_recall(a: RecallArgs) -> Result<()> {
         );
         say("   ", &format!("id: {}", h.id));
     }
-    if out.removed > 0 {
+    if out.hidden > 0 {
         println!();
-        say("", &removed_line(out.removed, true));
+        say("", &hidden_line(out.hidden, true));
     }
     Ok(())
 }
@@ -432,17 +432,11 @@ fn score_terms(h: &memory_ops::RecallHit) -> String {
     )
 }
 
-/// The line for matches this recall's decay run deleted (#14). Never says
-/// "hidden": they're gone, so this shows only on the run that removed them.
-fn removed_line(n: usize, after_hits: bool) -> String {
+/// Explain why matching notes are missing and how to inspect them.
+fn hidden_line(n: usize, after_hits: bool) -> String {
     let more = if after_hits { " more" } else { "" };
-    if n == 1 {
-        format!("1{more} match was removed: it went unused and faded below the recall cutoff.")
-    } else {
-        format!(
-            "{n}{more} matches were removed: they went unused and faded below the recall cutoff."
-        )
-    }
+    let noun = if n == 1 { "match is" } else { "matches are" };
+    format!("{n}{more} {noun} hidden by decay. Run `repolens memory list` to inspect.")
 }
 
 /// Columns recall output may use: the terminal width when stdout is a
@@ -711,34 +705,34 @@ mod tests {
     }
 
     #[test]
-    fn removed_line_picks_singular_or_plural() {
+    fn hidden_line_picks_singular_or_plural() {
         let cases = [
             (
                 1,
                 false,
-                "1 match was removed: it went unused and faded below the recall cutoff.",
+                "1 match is hidden by decay. Run `repolens memory list` to inspect.",
             ),
             (
                 3,
                 false,
-                "3 matches were removed: they went unused and faded below the recall cutoff.",
+                "3 matches are hidden by decay. Run `repolens memory list` to inspect.",
             ),
             (
                 1,
                 true,
-                "1 more match was removed: it went unused and faded below the recall cutoff.",
+                "1 more match is hidden by decay. Run `repolens memory list` to inspect.",
             ),
             (
                 4,
                 true,
-                "4 more matches were removed: they went unused and faded below the recall cutoff.",
+                "4 more matches are hidden by decay. Run `repolens memory list` to inspect.",
             ),
         ];
         for (n, after_hits, want) in cases {
-            let got = removed_line(n, after_hits);
+            let got = hidden_line(n, after_hits);
             assert_eq!(got, want);
             assert!(!got.contains("(es)"), "{got}");
-            assert!(!got.contains("hidden"), "{got}");
+            assert!(!got.contains("removed"), "{got}");
         }
     }
 }
