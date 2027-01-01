@@ -4,6 +4,15 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+### Dependencies and compatibility
+
+- Building from `main` now requires Rust 1.95. The v0.2.3 tag still builds on
+  Rust 1.88. Existing scan packs, memories and Wiki indexes need no migration.
+- Updated `gix` to 0.91.0. Its `faster-hex` dependency no longer pulls in
+  `heapless` for RepoLens. This removes nine soundness warnings from the audit.
+- If `gix` cannot verify ownership of a missing `core.worktree` path, it can
+  now use the discovered worktree. Scans still stop if Git status cannot be read.
+
 ## [0.2.3] - 2027-01-01
 
 ### Dependencies and compatibility

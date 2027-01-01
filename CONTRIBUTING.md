@@ -4,7 +4,7 @@ Thanks for your interest. RepoLens is a small, single-maintainer project, so ple
 
 ## Getting set up
 
-You need a recent stable Rust toolchain (install it with [rustup](https://rustup.rs)).
+Use Rust 1.95 or newer with `rustfmt` and `clippy` (available through [rustup](https://rustup.rs)).
 
 ```sh
 cargo build
