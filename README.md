@@ -157,6 +157,8 @@ Point your agent's MCP config at that command. The same memories you saved above
 
 Each `recall_longterm` result in `data.results[]` includes a `changedAnchors` string array, listing that memory's file anchors whose saved hashes differ from the scan pack used for recall. The array is always present, including `[]`. A memory whose anchors still resolve keeps `CONFIRMED` after edits; the agent must review whether its old conclusion still holds.
 
+For dependency questions, see [how to read `get_callers` results](docs/evals/agent-context-evals.md#reading-get_callers-results), including why a call within one file can leave the result empty.
+
 ## What works today, and what doesn't yet
 
 - **Works:** scan and findings, `init` drafts, the typed memory store (5 types), where unused memories fade over time, `brief`, `validate-plan` (warnings only), `remember` (markdown handoff), `eval` scaffolding, and the 26 MCP tools.

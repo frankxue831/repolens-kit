@@ -1,17 +1,74 @@
 # Agent Context Evals
 
-> **Purpose.** Test whether RepoLens actually improves how a coding agent recovers context — not whether RepoLens tools return the expected JSON. The first is a product question; the second is a unit-test question. Both matter; this doc is about the first.
->
-> **Status.** Five cases are shipped today (FAC-001..005, [`../superpowers/evals/first-agent-cases.json`](../superpowers/evals/first-agent-cases.json)). The 12 cases in this doc (ACE-001..012) extend that suite and target the v0.1 milestone. `repolens brief`, `repolens remember --file`, and `repolens eval list` / `repolens eval start` are shipped workspace commands; `validate-plan` ships as warnings only (Round 6) — see the "Using `repolens validate-plan` (warnings only)" section below.
+Use the six [first-agent cases](../superpowers/evals/first-agent-cases.json)
+(FAC-001 through FAC-006) to check specific interactions with RepoLens.
+The twelve agent-context cases (ACE-001 through ACE-012) below evaluate how
+an agent uses evidence across a task. A reviewer runs and scores both suites.
+
+The examples assume `repolens` is on your PATH. To use a fresh RepoLens
+checkout, run these commands from its root before switching to the repository
+you want to evaluate.
+
+```sh
+cargo build -p repolens-cli
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH"
+```
+
+## How to run a FAC case
+
+1. Choose a case in the JSON list. Read its `question`, `surface` and `probe`.
+   For example, FAC-006 asks whether an unexpected MCP parameter such as
+   `focus` on `get_graph` produces a clear error.
+2. In the repository under review, run `repolens scan --root .` for cases
+   that need a pack and `repolens init` to create the workspace templates.
+   For MCP probes, connect your client to `repolens mcp` and use the same
+   repository root. Record the request and response.
+3. Compare the observation with `expectedStatus`. Fill in the matching row
+   in [the results template](../templates/repolens/eval-results.md) at
+   `.repolens/eval-results.md`. Record the actual outcome, evidence and
+   any extra steps needed. Leave untested cases blank.
+
+FAC-001 through FAC-004 require human judgment. `cargo test --workspace`
+includes regression checks for FAC-005 and FAC-006. You can also run
+them individually from the RepoLens source checkout.
+
+| Command | What a passing test establishes |
+| --- | --- |
+| `cargo test -p repolens-mcp --test first_agent_eval_test` | FAC-005 still has the documented `known_fail`. A bare `analyze` lookup succeeds while `ProfileAnalyzer::analyze` misses. |
+| `cargo test -p repolens-mcp --lib strict_params_tests` | The FAC-006 parameter decoders reject `mode` on `read_file_content` and `focus` on `get_graph`. |
+
+These checks cover specific behaviors. They leave the results template untouched.
+
+### Reading `get_callers` results
+
+`get_callers` reports incoming **file relationships**. For example, suppose
+`src/helper.rs` defines `run()` and calls it from another function in that
+file. The graph [skips self-references](../../crates/repolens-app/src/graph.rs),
+so `get_callers` for `src/helper.rs` can be empty. If `src/main.rs` declares
+`mod helper;` and calls `helper::run()`, the [cross-file example](../../crates/repolens-mcp/tests/integration_test.rs)
+returns a `calls` edge from `src/main.rs`. Repeated calls from that file
+share one edge per source, target and type.
+
+Check each entry's `edgeType`. Only `calls` indicates a call. Other
+[edge types](../../crates/repolens-core/src/model/graph.rs) include `imports`,
+`type_import`, `extends`, `implements`, `type_ref` and `declares`.
+[Call extraction](../../crates/repolens-mcp/src/tools/graph.rs) covers Java
+method invocations and Rust bare or scoped function calls. Rust receiver
+methods such as `object.run()` are excluded. For other languages, inspect
+the source to verify calls. Check `truncated` before drawing conclusions
+from missing edges. The `edgeTypeBreakdown` counts only the returned entries.
 
 ---
 
 ## How to run ACE evals
 
-Round 5 ships scaffolding for ACE runs as two CLI commands. They are intentionally **lightweight**:
+`repolens eval list` prints the embedded ACE catalogue without a workspace.
+`repolens eval start` accepts ACE IDs only and creates four Markdown files.
+Neither command launches an agent or grades a run.
 
-- `repolens eval list` does **not** call any tool — it prints the embedded ACE catalogue and exits.
-- `repolens eval start` does **not** launch an agent, call an LLM, call MCP, or grade anything. It scaffolds a per-run directory of human-fillable markdown.
+For a [blind run](runs/README.md#adding-a-new-archive), separate the agent's
+checkout from the evaluator's case files and previous results. Run the
+commands below in the evaluator's workspace.
 
 ```sh
 # 1. Pick a case
@@ -20,7 +77,8 @@ repolens eval list
 #     This is the most basic claim RepoLens makes — a brief should orient an agent.
 #   ACE-002 — ...
 
-# 2. Scaffold a new run directory
+# 2. Initialize the workspace if needed, then scaffold a new run directory
+repolens init
 repolens eval start --case ACE-010 --run-id stale-checkout-001
 # → .repolens/eval-runs/ACE-010-stale-checkout-001/case.md
 # → .repolens/eval-runs/ACE-010-stale-checkout-001/scorecard.md
@@ -659,6 +717,7 @@ and [observer change in #140](https://github.com/frankxue831/frankxue831.github.
 | FAC-003 (memory-conventions) | ACE-002 | Same intent, ACE-002 has explicit metrics. |
 | FAC-004 (risk-inspection) | ACE-003 | Failed-attempt avoidance is the concrete form. |
 | FAC-005 (symbol-lookup) | ACE-006 | Recurrence promotion subsumes the manual one. |
+| FAC-006 (mcp-unknown-args-ignored) | No direct equivalent | Checks rejection of unknown MCP parameters. ACE-006 covers recurring friction. |
 | (no FAC equivalent) | ACE-010 | New in Round 3.5; covers stale-checkout false dogfood reports. |
 | (no FAC equivalent) | ACE-012 | Covers shared review evidence and revision after a browser observation. |
 
@@ -669,5 +728,4 @@ Once the ACE suite stabilizes, FAC can either be retired or kept as the "pre-v0.
 - [`docs/agent-protocol.md`](../agent-protocol.md) — protocol the cases test compliance with.
 - [`docs/memory-safety.md`](../memory-safety.md) — schema the memory cases reference.
 - [`docs/templates/repolens/eval-results.md`](../templates/repolens/eval-results.md) — output format.
-- `scripts/dogfood-eval.sh` — current FAC runner.
-- `repolens eval start` (Round 5, shipped) — scaffolds per-run ACE directories. Not a runner; does not launch agents or grade automatically.
+- [First-agent case list](../superpowers/evals/first-agent-cases.json) — questions, probes and expected results.
