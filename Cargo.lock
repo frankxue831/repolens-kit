@@ -2311,9 +2311,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "fs4",
@@ -2605,7 +2605,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "gix",
@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-extract"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "criterion",
  "insta",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "insta",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-memory"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "fs4",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-profile"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "repolens-core",
  "rust_decimal",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-wiki"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "repolens-core",

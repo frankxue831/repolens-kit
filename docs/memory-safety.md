@@ -2,7 +2,7 @@
 
 An agent can mistake a stray dependency for the project's test framework, save that guess with high importance and pass it on to the next session. Repeated recall can keep the note visible. Check the claim against its source before acting on it.
 
-## Writing a memory in v0.2.0
+## Writing a memory
 
 `repolens memory save` and MCP [`memorize_insight`](../crates/repolens-mcp/src/tools/memory.rs) share the [typed memory store](../crates/repolens-core/src/model/memory.rs) in `.repolens/memory/memory.json`. The table uses MCP argument names.
 

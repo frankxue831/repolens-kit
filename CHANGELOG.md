@@ -4,6 +4,17 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
+### Fixed
+
+- Updated the locked transitive dependency `pin-project-lite` from the yanked
+  version `0.2.17` to [`0.2.19`](https://github.com/taiki-e/pin-project-lite/releases/tag/v0.2.19).
+  This removes the warning about that crate during `cargo install --locked`.
+
+Rust 1.88 remains supported. Upgrading from v0.2.0 requires no changes to
+CLI commands, MCP clients, scan packs or stored memories.
+
 ## [0.2.0] - 2027-01-01
 
 This is the first tagged GitHub release. It covers changes since the
@@ -84,5 +95,6 @@ The [original development notes](https://github.com/frankxue831/repolens-kit/blo
 preserve the earlier history. Their issue numbers belong to a separate
 development tracker.
 
-[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.0...main
+[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.1...main
+[0.2.1]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.0
