@@ -6,13 +6,17 @@ RepoLens scans a repository, flags things worth knowing (unused files, files eve
 
 ## Try it (about 5 minutes)
 
-**v0.2.3** updates the MCP server and gives Wiki search a separate index so you can switch back to v0.2.2. Existing scan packs and memories need no migration or rescan. See [Wiki upgrades and rollback](#wiki-upgrades-and-rollback) and the [changelog](CHANGELOG.md).
+**v0.3.0 requires Rust 1.95 or newer** to build the CLI and MCP server.
+Incremental scans now track file changes inside Git submodules.
+See [Upgrading from v0.2.3](#upgrading-from-v023) and the [changelog](CHANGELOG.md).
 
-The v0.2.3 install below requires Rust 1.88 or newer. Building from `main`
-requires Rust 1.95 or newer (`rustup update stable`).
+Check your compiler with `rustc --version`. If you use rustup, run
+`rustup update stable` to update it. On Rust 1.88–1.94, use `--tag v0.2.3`
+in the install command below.
 
 ```sh
-cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.3 repolens-cli
+cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.3.0 repolens-cli
+repolens --version
 cd your-repo
 repolens scan --root .
 repolens init
@@ -181,7 +185,7 @@ and `returnedEdges` count the result. `truncated` is true if anything was
 left out. All edges between selected files remain in pack order. A dense
 graph can still return many edges. The node limit sets no byte or token budget.
 
-## What ships in v0.2.3
+## What ships in v0.3.0
 
 - `scan` builds a local pack. `findings` shows potential issues and their evidence. `init` drafts workspace files for review.
 - The CLI and MCP share five memory types. Recall checks optional anchors against a scan pack. `state` inventories packs, typed memory and session handoffs.
@@ -190,18 +194,33 @@ graph can still return many edges. The node limit sets no byte or token budget.
 
 See [current behavior and future directions](docs/philosophy/07-current-state-vs-direction.md) for the details.
 
+### Upgrading from v0.2.3
+
+Install v0.3.0 and restart your MCP server. All 26 tools keep their input
+schemas. Existing scan packs, memories and Wiki articles need no migration.
+Both versions use the same Wiki search index. To roll back, rerun the
+install command with `--tag v0.2.3` and restart the server.
+
+Incremental scans now use the same file selection rules and size limits as
+full scans for checked-out submodules. They pick up edits, moves and deletions
+even when the parent repository records no new submodule commit. The extra
+file checks can make incremental scans slower in repositories with submodules.
+
+If an older scan still lists files from an already removed submodule, run
+`repolens scan --full --root .` once from the parent repository's root.
+Otherwise, upgrading from v0.2.3 requires no rescan or Wiki index rebuild.
+
 ### Wiki upgrades and rollback
 
-On first use, v0.2.3 builds `.repolens/wiki/.tantivy-v7/` from your existing
-`wiki-index.json` and Markdown articles. It leaves the v0.2.2 search cache
-in `.repolens/wiki/.tantivy/` intact. Both versions share the same articles
-and metadata.
+If you switch between v0.2.2 and either v0.2.3 or v0.3.0, the versions share
+Wiki articles and metadata but use separate search caches. On first use,
+v0.2.3 and v0.3.0 build `.repolens/wiki/.tantivy-v7/` from `wiki-index.json`
+and Markdown articles, leaving the v0.2.2 cache in `.repolens/wiki/.tantivy/`
+intact.
 
-To roll back, rerun the install command above with `--tag v0.2.2`. Restart
-your MCP server after switching versions. If you added, edited or deleted
-articles with the other version, refresh the cache once with the version
-you return to. Run this from each affected repository's root, whether
-you switch back to v0.2.2 or forward to v0.2.3.
+If you added, edited or deleted articles while using the other cache, refresh
+the index once with the version you return to. Run this from each affected
+repository's root.
 
 ```sh
 repolens wiki rebuild-index --root .
