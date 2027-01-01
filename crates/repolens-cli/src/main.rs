@@ -393,7 +393,21 @@ fn resolve_root_from(root: Option<PathBuf>, cwd: &std::path::Path) -> Result<Pat
 }
 
 fn emit_bootstrap_error(err: &str) {
-    eprintln!("{}", serde_json::json!({ "error": err }));
+    use std::io::IsTerminal;
+    if !std::io::stderr().is_terminal() || std::env::var_os("CI").is_some() {
+        eprintln!("{}", serde_json::json!({ "error": err }));
+        return;
+    }
+
+    // Keep clap's layout, but never send terminal controls from paths or arguments.
+    let message = err
+        .trim_end_matches('\n')
+        .replace(|c: char| c.is_control() && c != '\n', " ");
+    if message.starts_with("error: ") {
+        eprintln!("{message}");
+    } else {
+        eprintln!("error: bootstrap failed\n  {message}");
+    }
 }
 
 fn run_scan(args: ScanArgs) -> Result<()> {
