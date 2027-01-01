@@ -25,6 +25,20 @@ use repolens_profile::profile::ProfileAnalyzer;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+/// A missing self-ignore can expose earlier packs as untracked files. Check
+/// Git before repairing it so an initial status failure leaves storage alone.
+/// Ask Git again after repair to preserve real edits and custom ignore rules.
+pub(crate) fn pack_worktree_dirty(root: &Path) -> Result<bool> {
+    let storage = RepoStoragePaths::storage_dir(root);
+    let missing_ignore = !storage.join(".gitignore").exists();
+    let dirty = repolens_core::git::is_worktree_dirty(root)?;
+    if dirty && missing_ignore && storage.is_dir() {
+        RepoStoragePaths::ensure_storage_ignored(&storage);
+        return repolens_core::git::is_worktree_dirty(root);
+    }
+    Ok(dirty)
+}
+
 /// Generate and write `project-profile.json` from in-memory scan data.
 ///
 /// Shared by full and incremental scan paths to avoid re-reading the pack
@@ -250,7 +264,7 @@ impl ScanService {
 
         // 3. Git provenance
         let head_commit = repolens_core::git::head_commit(root).unwrap_or_default();
-        let worktree_dirty = repolens_core::git::is_worktree_dirty(root)?;
+        let worktree_dirty = pack_worktree_dirty(root)?;
         info!(head = %head_commit, dirty = worktree_dirty, "Git provenance resolved");
 
         // 4. Write pack
@@ -1504,6 +1518,8 @@ mod tests {
         let base = PathBuf::from(initial["session"]["activePackPath"].as_str().unwrap());
         let head = repolens_core::git::head_commit(root).unwrap();
         fs::write(root.join("src/a.rs"), "pub fn alpha() -> u32 { 200 }\n").unwrap();
+        // A failed Git read must not even repair the storage ignore file.
+        fs::remove_file(root.join(".repolens/.gitignore")).unwrap();
         let before = git_read_state(root);
         let storage_before = git_read_storage_bytes(root);
 

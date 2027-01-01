@@ -23,8 +23,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::graph::GraphBuilder;
-use crate::scan::generate_and_write_profile;
-use crate::scan::ScanResult;
+use crate::scan::{generate_and_write_profile, pack_worktree_dirty, ScanResult};
 use crate::scan_inputs::ScanInputs;
 
 /// A candidate pack was made from a dirty worktree, so it is never a base.
@@ -450,7 +449,7 @@ impl IncrementalExecutor {
 
         // 6. Write merged pack
         let head_commit = repolens_core::git::head_commit(root).unwrap_or_default();
-        let worktree_dirty = repolens_core::git::is_worktree_dirty(root)?;
+        let worktree_dirty = pack_worktree_dirty(root)?;
 
         let now = OffsetDateTime::now_utc();
         let pack_dir = RepoStoragePaths::create_pack_dir(root, now)?;

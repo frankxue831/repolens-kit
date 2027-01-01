@@ -202,24 +202,29 @@ fn committed_repo(gitignore: &str) -> tempfile::TempDir {
     dir
 }
 
-fn scan_mode(root: &std::path::Path) -> String {
-    // Pack ids have one-second resolution.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    let before: std::collections::BTreeSet<_> = packs(root);
-    let out = Command::new(repolens_bin())
-        .args(["scan", "--root", root.to_str().unwrap()])
-        .output()
-        .unwrap();
+fn scan_manifest(root: &std::path::Path, full: bool) -> (String, serde_json::Value) {
+    let before = packs(root);
+    let mut cmd = Command::new(repolens_bin());
+    cmd.args(["scan", "--root"]).arg(root);
+    if full {
+        cmd.arg("--full");
+    }
+    let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let new: Vec<_> = packs(root).difference(&before).cloned().collect();
-    assert_eq!(new.len(), 1, "{new:?}");
-    let manifest =
-        fs::read_to_string(root.join(".repolens").join(&new[0]).join("manifest.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let after = packs(root);
+    let mut added = after.difference(&before);
+    let id = added.next().expect("scan must create a pack");
+    assert!(added.next().is_none(), "expected exactly one new pack");
+    let manifest = fs::read(root.join(".repolens").join(id).join("manifest.json")).unwrap();
+    (id.clone(), serde_json::from_slice(&manifest).unwrap())
+}
+
+fn scan_mode(root: &std::path::Path) -> String {
+    let (_, v) = scan_manifest(root, false);
     v["scanMode"].as_str().unwrap().to_string()
 }
 
@@ -283,18 +288,65 @@ fn init_leaves_existing_repolens_entry_alone() {
     assert_eq!(git_out(root, &["status", "--porcelain"]), "");
 }
 
-/// Deleting `.repolens/.gitignore` is repaired by the next scan.
-#[test]
-fn scan_recreates_deleted_self_ignore() {
+fn assert_self_ignore_recovery(full: bool) {
     let dir = committed_repo("target/\n");
     let root = dir.path();
     assert!(run_init(root, &[]).status.success());
     assert_eq!(scan_mode(root), "full");
     fs::remove_file(root.join(".repolens/.gitignore")).unwrap();
-    assert_eq!(scan_mode(root), "incremental");
+    let (recovered_id, recovered) = scan_manifest(root, full);
+    assert_eq!(
+        recovered["scanMode"],
+        if full { "full" } else { "incremental" }
+    );
     assert!(root.join(".repolens/.gitignore").is_file());
     assert_eq!(git_out(root, &["status", "--porcelain"]), "");
-    assert_eq!(scan_mode(root), "incremental");
+    assert_eq!(recovered["worktreeDirty"], false);
+    let (_, next) = scan_manifest(root, false);
+    assert_eq!(next["scanMode"], "incremental");
+    assert_eq!(next["basePackId"], recovered_id);
+}
+
+#[test]
+fn incremental_scan_recreates_deleted_self_ignore_and_produces_clean_base() {
+    assert_self_ignore_recovery(false);
+}
+
+#[test]
+fn full_scan_recreates_deleted_self_ignore_and_produces_clean_base() {
+    assert_self_ignore_recovery(true);
+}
+
+#[test]
+fn self_ignore_recovery_preserves_real_user_changes() {
+    for full in [false, true] {
+        for file in ["src/main.rs", "untracked.txt"] {
+            let dir = committed_repo("target/\n");
+            let root = dir.path();
+            let (base, _) = scan_manifest(root, false);
+            fs::remove_file(root.join(".repolens/.gitignore")).unwrap();
+            fs::write(root.join(file), "// changed\n").unwrap();
+            let (_, dirty) = scan_manifest(root, full);
+            assert_eq!(dirty["worktreeDirty"], true, "{file} full={full}");
+            assert!(root.join(".repolens/.gitignore").is_file());
+            let (_, next) = scan_manifest(root, false);
+            assert_eq!(next["basePackId"], base);
+        }
+    }
+}
+
+#[test]
+fn custom_self_ignore_still_exposes_unignored_files() {
+    let dir = committed_repo("target/\n");
+    let root = dir.path();
+    assert!(run_init(root, &[]).status.success());
+    let custom = "*\n!keep.txt\n";
+    let ignore = root.join(".repolens/.gitignore");
+    fs::write(&ignore, custom).unwrap();
+    fs::write(root.join(".repolens/keep.txt"), "visible\n").unwrap();
+    let (_, manifest) = scan_manifest(root, false);
+    assert_eq!(manifest["worktreeDirty"], true);
+    assert_eq!(fs::read_to_string(ignore).unwrap(), custom);
 }
 
 /// Outside a git repository init says nothing about git and writes no
