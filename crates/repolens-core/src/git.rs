@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,20 +33,12 @@ fn push_path_if_file(
     }
 }
 
-fn push_index_path_if_file(
-    paths: &mut BTreeSet<String>,
-    entry_mode: gix::index::entry::Mode,
-    path: impl AsRef<[u8]>,
-) {
-    if !entry_mode.is_submodule() && !entry_mode.is_sparse() {
-        paths.insert(repo_path(path));
-    }
-}
-
-/// Uncommitted changes relative to HEAD: staged changes (HEAD tree vs index,
-/// e.g. `git mv`, `git rm`, `git add`) plus unstaged and untracked changes
-/// (index vs working tree).
-fn collect_worktree_changes(repo: &gix::Repository) -> Result<ChangeSet> {
+/// Uncommitted changes relative to HEAD. Keep staged gitlinks in status
+/// so a pointer update alone still marks the worktree dirty.
+fn collect_worktree_changes(
+    repo: &gix::Repository,
+    submodules: &mut HashSet<PathBuf>,
+) -> Result<ChangeSet> {
     let mut changed = BTreeSet::new();
     let mut deleted = BTreeSet::new();
 
@@ -76,40 +68,27 @@ fn collect_worktree_changes(repo: &gix::Repository) -> Result<ChangeSet> {
                     None => {}
                 },
             },
-            gix::status::Item::TreeIndex(change) => match change {
-                gix::diff::index::ChangeRef::Addition {
-                    location,
-                    entry_mode,
-                    ..
-                }
-                | gix::diff::index::ChangeRef::Modification {
-                    location,
-                    entry_mode,
-                    ..
-                } => push_index_path_if_file(&mut changed, entry_mode, location.as_ref()),
-                gix::diff::index::ChangeRef::Deletion {
-                    location,
-                    entry_mode,
-                    ..
-                } => push_index_path_if_file(&mut deleted, entry_mode, location.as_ref()),
-                gix::diff::index::ChangeRef::Rewrite {
-                    source_location,
-                    source_entry_mode,
-                    location,
-                    entry_mode,
-                    copy,
-                    ..
-                } => {
-                    push_index_path_if_file(&mut changed, entry_mode, location.as_ref());
-                    if !copy {
-                        push_index_path_if_file(
-                            &mut deleted,
-                            source_entry_mode,
-                            source_location.as_ref(),
-                        );
+            gix::status::Item::TreeIndex(change) => {
+                use gix::diff::index::ChangeRef;
+                if let Some((path, _, mode, _)) = change.lhs_fields() {
+                    if mode.is_submodule() {
+                        submodules.insert(repo_path(path).into());
+                    }
+                    if !mode.is_sparse()
+                        && matches!(
+                            change,
+                            ChangeRef::Deletion { .. } | ChangeRef::Rewrite { copy: false, .. }
+                        )
+                    {
+                        deleted.insert(repo_path(path));
                     }
                 }
-            },
+                if let Some((path, _, mode, _)) = change.rhs_fields() {
+                    if !mode.is_sparse() {
+                        changed.insert(repo_path(path));
+                    }
+                }
+            }
         }
     }
 
@@ -135,7 +114,11 @@ fn collect_worktree_changes(repo: &gix::Repository) -> Result<ChangeSet> {
     })
 }
 
-fn collect_committed_changes(repo: &gix::Repository, base_commit: &str) -> Result<ChangeSet> {
+fn collect_committed_changes(
+    repo: &gix::Repository,
+    base_commit: &str,
+    submodules: &mut HashSet<PathBuf>,
+) -> Result<ChangeSet> {
     let base_id = gix::hash::ObjectId::from_hex(base_commit.as_bytes())
         .with_context(|| format!("Invalid base commit hex: {base_commit}"))?;
     let base_tree = repo
@@ -155,6 +138,10 @@ fn collect_committed_changes(repo: &gix::Repository, base_commit: &str) -> Resul
         .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)
         .context("Failed to diff base tree to HEAD tree")?
     {
+        // Removed and renamed gitlinks no longer appear in the current index.
+        if change.source_entry_mode_and_id().0.is_commit() {
+            submodules.insert(repo_path(change.source_location()).into());
+        }
         match change {
             gix::object::tree::diff::ChangeDetached::Addition {
                 location,
@@ -342,7 +329,7 @@ pub fn info_exclude_path(repo_root: &Path) -> Option<std::path::PathBuf> {
 
 pub fn list_worktree_changes(repo_root: &Path) -> Result<ChangeSet> {
     let repo = gix::open(repo_root).context("Failed to open git repository")?;
-    collect_worktree_changes(&repo)
+    collect_worktree_changes(&repo, &mut HashSet::new())
 }
 
 /// Detects file changes between a base commit and the current working tree state.
@@ -362,6 +349,13 @@ impl<'a> GitChangeDetector<'a> {
     /// Returns a `ChangeSet` combining committed changes since `base_commit`
     /// and any current working tree modifications.
     pub fn detect(&self) -> Result<ChangeSet> {
+        self.detect_with_submodules().map(|(changes, _)| changes)
+    }
+
+    /// Also return current and former gitlink paths. A clean gitlink can
+    /// have gained or lost its checkout since the base scan.
+    pub fn detect_with_submodules(&self) -> Result<(ChangeSet, HashSet<PathBuf>)> {
+        let mut submodules = HashSet::new();
         debug!(
             root = %self.repo_root.display(),
             base = self.base_commit,
@@ -374,14 +368,14 @@ impl<'a> GitChangeDetector<'a> {
             .context("Failed to open git repository for change detection")?;
 
         // Committed changes: base_commit..HEAD
-        let changeset = collect_committed_changes(&repo, self.base_commit)
+        let changeset = collect_committed_changes(&repo, self.base_commit, &mut submodules)
             .context("Failed to collect committed changes")?;
         changed.extend(changeset.changed);
         deleted.extend(changeset.deleted);
 
         // Working tree changes: uncommitted modifications and untracked files
-        let changeset =
-            collect_worktree_changes(&repo).context("Failed to collect worktree changes")?;
+        let changeset = collect_worktree_changes(&repo, &mut submodules)
+            .context("Failed to collect worktree changes")?;
         changed.extend(changeset.changed);
         deleted.extend(changeset.deleted);
 
@@ -397,7 +391,13 @@ impl<'a> GitChangeDetector<'a> {
             "Git change detection complete"
         );
 
-        Ok(result)
+        let index = repo
+            .index_or_empty()
+            .context("Failed to read submodule paths")?;
+        for entry in index.entries().iter().filter(|e| e.mode.is_submodule()) {
+            submodules.insert(repo_path(entry.path(&index)).into());
+        }
+        Ok((result, submodules))
     }
 }
 
