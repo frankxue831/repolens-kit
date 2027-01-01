@@ -6,7 +6,10 @@
 //!
 //! Wire format and JSON keys are unchanged from the previous in-mcp module.
 
-use rmcp::{model::CallToolResult, ErrorData as McpError};
+use rmcp::{
+    model::{CallToolResult, ContentBlock},
+    ErrorData as McpError,
+};
 
 pub use repolens_core::model::epistemic::{
     pack_id_from_dir, EpistemicConfidence, EvidenceGrade, KnowledgeLayer, KnowledgeLayerField,
@@ -110,9 +113,7 @@ pub fn ok_epistemic_graded(
         data,
     };
     let text = serde_json::to_string_pretty(&response).unwrap_or_else(|_| "{}".to_string());
-    Ok(CallToolResult::success(vec![rmcp::model::Content::text(
-        text,
-    )]))
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
 // ---------------------------------------------------------------------------
@@ -140,11 +141,8 @@ mod tests {
         )
         .unwrap();
 
-        let text = match &result.content[0].raw {
-            rmcp::model::RawContent::Text(t) => t.text.as_str(),
-            _ => panic!("expected text content"),
-        };
-        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let text = result.content[0].as_text().expect("expected text content");
+        let v: serde_json::Value = serde_json::from_str(&text.text).unwrap();
         assert_eq!(v["evidenceGrade"], "unaudited");
     }
 
@@ -241,11 +239,8 @@ mod tests {
         )
         .unwrap();
 
-        let text = match &result.content[0].raw {
-            rmcp::model::RawContent::Text(t) => t.text.as_str(),
-            _ => panic!("expected text content"),
-        };
-        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let text = result.content[0].as_text().expect("expected text content");
+        let v: serde_json::Value = serde_json::from_str(&text.text).unwrap();
         assert_eq!(v["evidenceGrade"], "verified");
     }
 }

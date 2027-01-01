@@ -65,6 +65,10 @@ struct Mcp {
 
 impl Mcp {
     fn start(cwd: &Path) -> Self {
+        Self::start_with_protocol(cwd, "2024-11-05", "2024-11-05")
+    }
+
+    fn start_with_protocol(cwd: &Path, requested: &str, expected: &str) -> Self {
         let mut child = Command::new(bin())
             .arg("mcp")
             .current_dir(cwd)
@@ -81,14 +85,17 @@ impl Mcp {
             stdout,
             next_id: 1,
         };
-        m.request(
+        let init = m.request(
             "initialize",
             serde_json::json!({
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": requested,
                 "capabilities": {},
                 "clientInfo": {"name": "first-run-test", "version": "0"}
             }),
         );
+        assert_eq!(init["result"]["protocolVersion"], expected, "{init}");
+        assert_eq!(init["result"]["serverInfo"]["name"], "repolens");
+        assert!(init["result"]["capabilities"]["tools"].is_object());
         m.send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         m
     }
@@ -172,14 +179,49 @@ fn mcp_get_summary_without_root_uses_server_cwd() {
 }
 
 #[test]
+fn mcp_negotiates_the_supported_protocols_and_falls_back_for_newer_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    for (requested, expected) in [
+        ("2025-03-26", "2025-03-26"),
+        ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-06-18"),
+    ] {
+        let mut mcp = Mcp::start_with_protocol(dir.path(), requested, expected);
+        let pong = mcp.request("ping", serde_json::json!({}));
+        assert_eq!(pong["result"], serde_json::json!({}), "{pong}");
+    }
+}
+
+#[test]
+fn mcp_invalid_arguments_remain_protocol_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mcp = Mcp::start_with_protocol(dir.path(), "2025-06-18", "2025-06-18");
+    for (tool, args) in [
+        ("read_file_content", serde_json::json!({})),
+        ("get_graph", serde_json::json!({"unknown": true})),
+        ("nonexistent_tool", serde_json::json!({})),
+    ] {
+        let resp = mcp.call(tool, args);
+        assert_eq!(resp["error"]["code"], -32602, "{resp}");
+        assert!(resp.get("result").is_none(), "{resp}");
+    }
+
+    // A valid call with no scanned packs still returns the tool's JSON error.
+    let text = tool_text(&mcp.call("discover_packs", serde_json::json!({})));
+    let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(payload["error"].is_string(), "{payload}");
+}
+
+#[test]
 fn mcp_tool_schemas_do_not_require_root() {
     let dir = tempfile::tempdir().unwrap();
     write_repo(dir.path());
     let mut mcp = Mcp::start(dir.path());
     let resp = mcp.request("tools/list", serde_json::json!({}));
     let tools = resp["result"]["tools"].as_array().expect("tools array");
-    assert!(!tools.is_empty());
+    assert_eq!(tools.len(), 26);
     for t in tools {
+        assert!(t["inputSchema"]["title"].is_string(), "{t}");
         let required = t["inputSchema"]["required"]
             .as_array()
             .cloned()
