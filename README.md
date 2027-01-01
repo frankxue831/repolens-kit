@@ -159,6 +159,24 @@ Each `recall_longterm` result in `data.results[]` includes a `changedAnchors` st
 
 For dependency questions, see [how to read `get_callers` results](docs/evals/agent-context-evals.md#reading-get_callers-results), including why a call within one file can leave the result empty.
 
+To explore a dependency graph in a smaller response, pass these arguments to
+`get_graph` in your MCP client.
+
+```json
+{"file": "src/main.rs", "depth": 2, "limit": 20}
+```
+
+This keeps up to 20 files, including `src/main.rs`, within two hops in either
+direction. The nearest files come first, with ties broken by path. Without
+`file`, a limited query selects from the whole graph in path order.
+
+`limit` accepts integers from 1 through 200. Omit it to get the complete
+requested graph in pack order. When you supply a limit, `totalNodes` and
+`totalEdges` count the requested scope before selection. `returnedNodes`
+and `returnedEdges` count the result. `truncated` is true if anything was
+left out. All edges between selected files remain in pack order. A dense
+graph can still return many edges. The node limit sets no byte or token budget.
+
 ## What works today, and what doesn't yet
 
 - **Works:** scan and findings, `init` drafts, the typed memory store (5 types), where unused memories fade over time, `brief`, `validate-plan` (warnings only), `remember` (markdown handoff), `eval` scaffolding, and the 26 MCP tools.
