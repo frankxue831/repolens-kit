@@ -14,8 +14,44 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 static CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Display width of a single line after expanding tabs. Reserve two columns
+/// for every ellipsis, as on terminals that render it wide.
+pub(crate) fn columns(s: &str) -> usize {
+    s.width() + s.matches('…').count()
+}
+
+pub(crate) fn char_columns(c: char) -> usize {
+    if c == '…' {
+        2
+    } else {
+        c.width().unwrap_or(0)
+    }
+}
+
+/// Shorten a preview to fit its remaining columns, including the ellipsis.
+pub(crate) fn cut(s: &str, width: usize) -> String {
+    if columns(s) <= width {
+        return s.to_owned();
+    }
+    let Some(room) = width.checked_sub(char_columns('…')) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for c in s.chars() {
+        // A variation selector can change the preceding character's width.
+        out.push(c);
+        if columns(&out) > room {
+            out.pop();
+            break;
+        }
+    }
+    out.push('…');
+    out
+}
 
 /// Write `args` to stdout; a closed stdout is not an error.
 pub fn print(args: fmt::Arguments<'_>) {
@@ -58,6 +94,12 @@ pub fn fail(err: &io::Error) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_counts_the_full_width_of_emoji_presentation_sequences() {
+        let preview = cut(&"♥️".repeat(25), 40);
+        assert_eq!(preview, format!("{}…", "♥️".repeat(19)));
+    }
 
     #[test]
     fn write_error_is_one_short_line() {

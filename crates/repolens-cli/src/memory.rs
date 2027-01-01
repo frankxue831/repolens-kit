@@ -10,8 +10,8 @@ use repolens_app::memory_ops::{self, ForgetOutcome, RecallRequest, SaveOutcome, 
 use repolens_core::model::memory::GroundingStatus;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use unicode_width::UnicodeWidthChar;
 
+use crate::out::{char_columns, columns as cols, cut};
 use crate::resolve_root_from;
 
 #[derive(Subcommand, Debug)]
@@ -155,9 +155,21 @@ fn run_save(a: SaveArgs) -> Result<()> {
             );
             let width = output_width();
             for anchor in &a.anchors {
-                println!("  Anchor: {anchor}");
+                // Keep spaces inside the path even when it spans several lines.
+                let mut path = String::with_capacity(anchor.len());
+                for c in anchor.chars() {
+                    if c.is_control() {
+                        path.extend(c.escape_debug());
+                    } else {
+                        path.push(c);
+                    }
+                }
+                for line in fit_words("  Anchor: ", std::iter::once(path.as_str()), width) {
+                    println!("{line}");
+                }
                 if let Some(w) = anchor_warning(&root, pack.as_ref(), anchor) {
-                    for line in fit("  ", &format!("Warning: {w}"), width) {
+                    let words = std::iter::once(path.as_str()).chain(w.split_whitespace());
+                    for line in fit_words("  Warning: ", words, width) {
                         println!("{line}");
                     }
                 }
@@ -344,29 +356,6 @@ fn memory_lines(n: &repolens_core::model::memory::MemoryNode, width: usize) -> [
     ]
 }
 
-/// Display columns of `s`, counting `…` as 2 as some CJK terminals draw it.
-fn cols_wide(s: &str) -> usize {
-    cols(s) + s.matches('…').count()
-}
-
-/// `s` cut to `width` columns (see [`cols_wide`]), ending in `…` when cut.
-fn cut(s: &str, width: usize) -> String {
-    if cols_wide(s) <= width {
-        return s.to_string();
-    }
-    let mut out = String::new();
-    for c in s.chars() {
-        let mut next = out.clone();
-        next.push(c);
-        if cols_wide(&next) + 2 > width {
-            break;
-        }
-        out = next;
-    }
-    out.push('…');
-    out
-}
-
 /// Forget (delete) one memory by id or unique prefix of at least 4
 /// characters (#54, #81), like MCP `forget_insight`: a preview unless
 /// `--yes`. An unknown, short or ambiguous id writes nothing.
@@ -488,7 +477,7 @@ fn stty_columns() -> Option<usize> {
 /// new line.
 fn fit(indent: &str, text: &str, width: usize) -> Vec<String> {
     text.split('\n')
-        .flat_map(|para| fit_line(indent, &expand_tabs(para), width))
+        .flat_map(|para| fit_words(indent, expand_tabs(para).split(' '), width))
         .collect()
 }
 
@@ -509,22 +498,22 @@ fn expand_tabs(s: &str) -> String {
             col += 1;
         } else {
             out.push(c);
-            col += c.width().unwrap_or(0);
+            col += char_columns(c);
         }
     }
     out
 }
 
-/// [`fit`] for one line of text without tabs or control characters.
-fn fit_line(indent: &str, text: &str, width: usize) -> Vec<String> {
-    let room = width.saturating_sub(cols(indent)).max(1);
+/// Keep the first word beside its label and align wrapped lines below it.
+fn fit_words<'a>(prefix: &str, words: impl Iterator<Item = &'a str>, width: usize) -> Vec<String> {
+    let room = width.saturating_sub(cols(prefix)).max(1);
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     // Extra spaces seen since the last word (`split(' ')` yields one empty
     // piece per space beyond the first), kept only if the next word stays
     // on this line.
     let mut gap = 0usize;
-    for word in text.split(' ') {
+    for word in words {
         if word.is_empty() {
             gap += 1;
             continue;
@@ -550,7 +539,7 @@ fn fit_line(indent: &str, text: &str, width: usize) -> Vec<String> {
             }
         }
         for c in word.chars() {
-            let w = c.width().unwrap_or(0);
+            let w = char_columns(c);
             if !cur.is_empty() && cols(&cur) + w > room {
                 lines.push(std::mem::take(&mut cur));
             }
@@ -560,12 +549,12 @@ fn fit_line(indent: &str, text: &str, width: usize) -> Vec<String> {
     if !cur.is_empty() || lines.is_empty() {
         lines.push(cur);
     }
-    lines.into_iter().map(|l| format!("{indent}{l}")).collect()
-}
-
-/// Display columns of `s`; wide (CJK) characters count 2.
-fn cols(s: &str) -> usize {
-    unicode_width::UnicodeWidthStr::width(s)
+    let indent = " ".repeat(cols(prefix));
+    lines[0].insert_str(0, prefix);
+    for line in &mut lines[1..] {
+        line.insert_str(0, &indent);
+    }
+    lines
 }
 
 /// Warn when an anchor names neither a file on disk nor a symbol in the
@@ -577,29 +566,25 @@ fn anchor_warning(
     root: &Path,
     pack: Option<&(PathBuf, repolens_core::pack_reader::PackIndex)>,
     anchor: &str,
-) -> Option<String> {
+) -> Option<&'static str> {
     let on_disk = root.join(anchor).is_file();
     if on_disk {
         let in_scan = pack.map(|(_, idx)| idx.entries.iter().any(|e| e.path == anchor));
-        return (in_scan == Some(false)).then(|| {
-            format!("{anchor} is not in the latest scan; run `repolens scan` to include it")
-        });
+        return (in_scan == Some(false))
+            .then_some("is not in the latest scan; run `repolens scan` to include it");
     }
     if anchor.contains('/') {
-        return Some(format!("{anchor} is not a file in this repo"));
+        return Some("is not a file in this repo");
     }
     let Some((_, idx)) = pack else {
-        return Some(format!(
-            "{anchor} is not a file in this repo (no scan to check symbols)"
-        ));
+        return Some("is not a file in this repo (no scan to check symbols)");
     };
     let is_symbol = idx
         .entries
         .iter()
         .flat_map(|e| &e.symbols)
         .any(|s| s.qualified_name.as_deref() == Some(anchor) || s.name == anchor);
-    (!is_symbol)
-        .then(|| format!("{anchor} is not a file in this repo or a symbol in the latest scan"))
+    (!is_symbol).then_some("is not a file in this repo or a symbol in the latest scan")
 }
 
 fn grounding_line(h: &memory_ops::RecallHit, pack: Option<&str>) -> String {
