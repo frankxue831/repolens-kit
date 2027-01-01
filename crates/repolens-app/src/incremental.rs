@@ -322,7 +322,7 @@ impl IncrementalExecutor {
 
         // 1. Detect changes
         let detector = git::GitChangeDetector::new(root, &base.head_commit);
-        let mut changeset = detector.detect()?;
+        let (mut changeset, submodules) = detector.detect_with_submodules()?;
 
         // Filter out .repolens/ paths — these are internal artifacts, matching
         // the prune-at-walk-level behavior in FileDiscovery.
@@ -338,18 +338,45 @@ impl IncrementalExecutor {
         //     what actually changed since the last scan.
         let previous_state = Self::add_previous_pack_drift(root, base, &mut changeset);
 
-        info!(
-            changed = changeset.changed.len(),
-            deleted = changeset.deleted.len(),
-            "Git change detection complete"
-        );
-
         // 2. Build base map from base pack entries
         let mut base_map: HashMap<String, FileEntry> = HashMap::new();
         for entry in &base.index.entries {
             base_map.insert(entry.path.clone(), entry.clone());
         }
         debug!(base_entries = base_map.len(), "Base map built");
+
+        let rules = RulesEngine::load(root, &inputs.reposnapshot_files)?;
+        let exclusions = if submodules.is_empty() {
+            // Ordinary incremental scans only budget newly materialized content.
+            let mut remaining_total_bytes = inputs.max_total_bytes;
+            let mut excluded: HashMap<String, String> = HashMap::new();
+            for rel_path in &changeset.changed {
+                if let Some(reason) = Self::precheck_changed_entry(
+                    root,
+                    rel_path,
+                    inputs,
+                    &rules,
+                    &mut remaining_total_bytes,
+                )? {
+                    excluded.insert(rel_path.clone(), reason.to_string());
+                }
+            }
+            excluded
+        } else {
+            Self::reconcile_submodules(
+                root,
+                inputs,
+                &rules,
+                &submodules,
+                &base_map,
+                &mut changeset,
+            )?
+        };
+        info!(
+            changed = changeset.changed.len(),
+            deleted = changeset.deleted.len(),
+            "Git change detection complete"
+        );
 
         // 3. Remove deletions — only count files that were actually in the base pack,
         //    since git may report deletions for files that were never included.
@@ -362,28 +389,11 @@ impl IncrementalExecutor {
         }
 
         // 4. Reprocess changed files (parallel via rayon).
-        //    Budget covers only the new/changed content this scan materializes;
-        //    carried-forward entries are hardlinked and do not consume it.
-        let rules = RulesEngine::load(root, &inputs.reposnapshot_files)?;
-        let mut remaining_total_bytes = inputs.max_total_bytes;
-        let mut budget_exclusions: HashMap<String, String> = HashMap::new();
-        for rel_path in &changeset.changed {
-            if let Some(reason) = Self::precheck_changed_entry(
-                root,
-                rel_path,
-                inputs,
-                &rules,
-                &mut remaining_total_bytes,
-            )? {
-                budget_exclusions.insert(rel_path.clone(), reason.to_string());
-            }
-        }
-
         let reprocessed: Vec<FileEntry> = changeset
             .changed
             .par_iter()
             .map(|rel_path| {
-                if let Some(reason) = budget_exclusions.get(rel_path) {
+                if let Some(reason) = exclusions.get(rel_path) {
                     return Ok(Self::build_excluded_entry(rel_path, reason));
                 }
                 self.reprocess_entry(root, rel_path, inputs, &rules)
@@ -541,6 +551,62 @@ impl IncrementalExecutor {
         })
     }
 
+    /// Git reports a directory for a dirty submodule and may report nothing
+    /// when a checkout appears or disappears. Discover from the parent root
+    /// so pruning and the ordered byte budget match a full scan, including
+    /// parent files displaced by a growing submodule. Only hash files under
+    /// gitlinks to find edits that the parent cannot report individually.
+    fn reconcile_submodules(
+        root: &Path,
+        inputs: &ScanInputs,
+        rules: &RulesEngine,
+        submodules: &HashSet<PathBuf>,
+        base: &HashMap<String, FileEntry>,
+        changeset: &mut git::ChangeSet,
+    ) -> Result<HashMap<String, String>> {
+        let records = repolens_core::discovery::FileDiscovery::new(root)
+            .follow_symlinks(inputs.follow_symlinks)
+            .include_binaries(inputs.include_binaries)
+            .discover_for_merge(rules)?;
+        let records = crate::scan_budget::apply_full_scan_budgets(
+            &records,
+            inputs.max_file_bytes,
+            inputs.max_total_bytes,
+        )?;
+
+        let queued: HashSet<_> = changeset.changed.iter().chain(&changeset.deleted).collect();
+        let mut missing: HashSet<_> = base.keys().collect();
+        let mut changed = Vec::new();
+        let mut excluded = HashMap::new();
+        for record in records {
+            let path = record.relative_path;
+            missing.remove(&path);
+            if let Some(old) = base.get(&path) {
+                // Re-read previous-pack drift even on a revert to the clean base.
+                if !queued.contains(&path)
+                    && old.included == record.included
+                    && old.reason == record.reason
+                {
+                    let in_module = Path::new(&path).ancestors().any(|p| submodules.contains(p));
+                    if !record.included
+                        || !in_module
+                        || metadata::sha256_hex(&record.absolute_path)? == old.sha256
+                    {
+                        continue;
+                    }
+                }
+            }
+            if !record.included {
+                excluded.insert(path.clone(), record.reason);
+            }
+            changed.push(path);
+        }
+        changeset.changed = changed;
+        changeset.deleted = missing.into_iter().cloned().collect();
+        changeset.deleted.sort_unstable();
+        Ok(excluded)
+    }
+
     /// Adds paths whose entry in the previous scan's pack (the session's
     /// active pack) differs from the base pack. Paths present on disk are
     /// queued for reprocessing; paths in the base but gone from disk are
@@ -677,8 +743,7 @@ impl IncrementalExecutor {
             return Ok(Self::build_excluded_entry(rel_path, "excluded:binary"));
         }
 
-        // Size budget is enforced in `precheck_changed_entry` before this
-        // function runs; do not re-stat here.
+        // Both change detection paths have already applied the size limits.
 
         // Included: compute metadata and extract symbols
         let (sha256, loc) = metadata::sha256_and_line_count(&abs_path)?;

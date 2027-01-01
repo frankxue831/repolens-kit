@@ -48,6 +48,16 @@ impl FileDiscovery {
 
     pub fn discover(&self) -> std::io::Result<Vec<FileRecord>> {
         let engine = RulesEngine::load(&self.root, &self.reposnapshot_files)?;
+        self.walk(&engine, false)
+    }
+
+    /// Return a complete listing or an error when computing deletions against
+    /// an existing pack. A skipped subtree would look like a mass deletion.
+    pub fn discover_for_merge(&self, engine: &RulesEngine) -> std::io::Result<Vec<FileRecord>> {
+        self.walk(engine, true)
+    }
+
+    fn walk(&self, engine: &RulesEngine, strict: bool) -> std::io::Result<Vec<FileRecord>> {
         let prune_engine = engine.clone();
         let root = self.root.clone();
         let canonical_root = self.root.canonicalize()?;
@@ -84,6 +94,7 @@ impl FileDiscovery {
         for entry in builder.build() {
             let entry = match entry {
                 Ok(e) => e,
+                Err(e) if strict => return Err(std::io::Error::other(e)),
                 Err(e) => {
                     warn!(err = %e, "Skipping inaccessible path during discovery");
                     continue;
@@ -140,10 +151,16 @@ impl FileDiscovery {
             }
 
             if !self.include_binaries {
-                let is_binary = crate::metadata::is_binary(&abs_path).unwrap_or_else(|e| {
-                    warn!(path = %abs_path.display(), err = %e, "Binary check failed, assuming binary");
-                    true
-                });
+                // Opening a socket fails and opening a FIFO can block the scan.
+                let is_binary = !ft.is_file()
+                    || match crate::metadata::is_binary(&abs_path) {
+                        Ok(binary) => binary,
+                        Err(e) if strict => return Err(e),
+                        Err(e) => {
+                            warn!(path = %abs_path.display(), err = %e, "Binary check failed, assuming binary");
+                            true
+                        }
+                    };
                 if is_binary {
                     records.push(FileRecord {
                         absolute_path: abs_path,

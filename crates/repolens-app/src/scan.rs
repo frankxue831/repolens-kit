@@ -1342,8 +1342,7 @@ mod tests {
         assert_eq!(scan(false, 5), scan(true, 5), "edited file");
     }
 
-    /// Committed repo with `src/a.rs` and `src/keep.rs`, plus a clean full scan.
-    fn committed_repo_with_base_scan() -> tempfile::TempDir {
+    fn committed_repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q"]);
@@ -1354,7 +1353,13 @@ mod tests {
         fs::write(root.join("src/keep.rs"), "pub fn keep() {}\n").unwrap();
         git(root, &["add", "."]);
         git(root, &["commit", "-q", "-m", "init"]);
-        let r = ScanService::new().run(root, false, 100).unwrap();
+        dir
+    }
+
+    /// Committed repo with `src/a.rs` and `src/keep.rs`, plus a clean full scan.
+    fn committed_repo_with_base_scan() -> tempfile::TempDir {
+        let dir = committed_repo();
+        let r = ScanService::new().run(dir.path(), false, 100).unwrap();
         assert_eq!(r.scan_mode, "full");
         dir
     }
@@ -1815,6 +1820,214 @@ mod tests {
             );
         }
         (r.reprocessed_files, r.deleted_files)
+    }
+
+    fn repo_with_submodule() -> tempfile::TempDir {
+        let dir = committed_repo();
+        let root = dir.path();
+        let source = committed_repo();
+        git(
+            root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                source.path().to_str().unwrap(),
+                "libs/sub",
+            ],
+        );
+        git(root, &["commit", "-qm", "add submodule"]);
+        dir
+    }
+
+    fn assert_submodule_pack_matches_full(root: &Path, incremental: &ScanResult) {
+        assert_eq!(incremental.scan_mode, "incremental");
+        let copy = tempfile::tempdir().unwrap();
+        for name in [".git", "libs", "src"] {
+            if !root.join(name).exists() {
+                continue;
+            }
+            copy_dir_recursive(&root.join(name), &copy.path().join(name));
+        }
+        fs::copy(root.join(".gitmodules"), copy.path().join(".gitmodules")).unwrap();
+        let full = ScanService::new().run(copy.path(), true, 100).unwrap();
+        assert_eq!(
+            pack_manifest(&incremental.pack_dir).worktree_dirty,
+            pack_manifest(&full.pack_dir).worktree_dirty
+        );
+        let pack = &incremental.pack_dir;
+        assert_eq!(pack_entries(pack), pack_entries(&full.pack_dir));
+        assert_eq!(
+            git_read_pack_content(pack),
+            git_read_pack_content(&full.pack_dir)
+        );
+        for name in ["graph.json", "graph-metrics.json"] {
+            assert_eq!(
+                fs::read(pack.join(name)).unwrap(),
+                fs::read(full.pack_dir.join(name)).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn incremental_submodule_edits_preserve_the_base_and_match_full_scans() {
+        let dir = repo_with_submodule();
+        let root = dir.path();
+        let sub = root.join("libs/sub");
+        let base = ScanService::new().run(root, true, 100).unwrap().pack_dir;
+        let original = git_read_storage_bytes(root);
+        let old_session = SessionStore::load(root).unwrap().unwrap();
+
+        fs::write(sub.join("src/a.rs"), "pub fn edited() {}\n").unwrap();
+        fs::rename(sub.join("src/keep.rs"), sub.join("src/moved.rs")).unwrap();
+        fs::write(sub.join("src/new.rs"), "pub fn new() {}\n").unwrap();
+        fs::create_dir_all(sub.join(".repolens")).unwrap();
+        fs::write(sub.join(".repolens/private.txt"), "ignored").unwrap();
+        let edited = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(counts(&edited), (3, Some(1)));
+        assert_eq!(pack_manifest(&edited.pack_dir).worktree_dirty, Some(true));
+        assert_submodule_pack_matches_full(root, &edited);
+        assert_eq!(
+            counts(&ScanService::new().run(root, false, 100).unwrap()),
+            (0, Some(0))
+        );
+
+        git(&sub, &["restore", "src/a.rs", "src/keep.rs"]);
+        fs::remove_file(sub.join("src/moved.rs")).unwrap();
+        fs::remove_file(sub.join("src/new.rs")).unwrap();
+        fs::remove_file(sub.join(".repolens/private.txt")).unwrap();
+        let reverted = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(counts(&reverted), (2, Some(2)));
+        assert_eq!(
+            pack_manifest(&reverted.pack_dir).worktree_dirty,
+            Some(false)
+        );
+        assert_submodule_pack_matches_full(root, &reverted);
+        assert_eq!(
+            old_session.session_id,
+            SessionStore::load(root).unwrap().unwrap().session_id
+        );
+        for (path, bytes) in original {
+            if path.starts_with(base.file_name().unwrap()) {
+                assert_eq!(fs::read(root.join(".repolens").join(path)).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incremental_submodule_scan_does_not_open_sockets_as_files() {
+        let dir = repo_with_submodule();
+        let root = dir.path();
+        let service = ScanService::new();
+        service.run(root, true, 100).unwrap();
+        let _listener =
+            std::os::unix::net::UnixListener::bind(root.join("libs/sub/dev.sock")).unwrap();
+        let incremental = service.run(root, false, 100).unwrap();
+        assert_eq!(incremental.scan_mode, "incremental");
+        let full = service.run(root, true, 100).unwrap();
+        assert_eq!(
+            pack_entries(&incremental.pack_dir),
+            pack_entries(&full.pack_dir)
+        );
+    }
+
+    #[test]
+    fn incremental_submodule_files_share_the_full_scan_budget() {
+        use crate::incremental::{IncrementalExecutor, IncrementalResolver};
+
+        let dir = repo_with_submodule();
+        let root = dir.path();
+        // Fit .gitmodules and the first module source, but not both sources.
+        // Growing the first file frees the budget for later paths.
+        let mut inputs = ScanInputs::resolve(root).unwrap();
+        inputs.max_total_bytes = fs::metadata(root.join(".gitmodules")).unwrap().len() as i64 + 30;
+        let full = || {
+            ScanService::new()
+                .run_full(root, &inputs, Instant::now())
+                .unwrap()
+        };
+        let base = full();
+        let plan = IncrementalResolver::resolve(root, &inputs.config_hash);
+        let scan = || {
+            IncrementalExecutor::new()
+                .execute(root, &plan, &inputs)
+                .unwrap()
+        };
+        let unchanged = scan();
+        assert_eq!(counts(&unchanged), (0, Some(0)));
+        assert_eq!(
+            pack_entries(&unchanged.pack_dir),
+            pack_entries(&base.pack_dir)
+        );
+
+        fs::write(root.join("libs/sub/src/a.rs"), "x".repeat(32)).unwrap();
+        let edited = scan();
+        assert_eq!(
+            pack_entries(&edited.pack_dir),
+            pack_entries(&full().pack_dir)
+        );
+    }
+
+    #[test]
+    fn incremental_submodule_checkout_changes_without_a_dirty_worktree() {
+        let dir = repo_with_submodule();
+        let root = dir.path();
+        let sub = root.join("libs/sub");
+        ScanService::new().run(root, true, 100).unwrap();
+        fs::write(sub.join("src/a.rs"), "pub fn updated() {}\n").unwrap();
+        git(
+            &sub,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qam",
+                "edit",
+            ],
+        );
+        git(root, &["add", "libs/sub"]);
+        let staged = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(pack_manifest(&staged.pack_dir).worktree_dirty, Some(true));
+        assert_submodule_pack_matches_full(root, &staged);
+        git(root, &["commit", "-qm", "advance gitlink"]);
+        let advanced = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(
+            pack_manifest(&advanced.pack_dir).worktree_dirty,
+            Some(false)
+        );
+        assert_submodule_pack_matches_full(root, &advanced);
+
+        git(root, &["submodule", "deinit", "-f", "libs/sub"]);
+        let empty = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(counts(&empty), (0, Some(2)));
+        assert_submodule_pack_matches_full(root, &empty);
+        git(root, &["submodule", "update", "--init", "libs/sub"]);
+        let restored = ScanService::new().run(root, false, 100).unwrap();
+        assert_eq!(counts(&restored), (2, Some(0)));
+        assert_submodule_pack_matches_full(root, &restored);
+    }
+
+    #[test]
+    fn incremental_submodule_move_and_removal_drop_old_paths() {
+        let dir = repo_with_submodule();
+        let root = dir.path();
+        let service = ScanService::new();
+        service.run(root, true, 100).unwrap();
+        git(root, &["mv", "libs/sub", "libs/sub-new"]);
+        git(root, &["commit", "-qm", "move submodule"]);
+        let moved = service.run(root, false, 100).unwrap();
+        assert_submodule_pack_matches_full(root, &moved);
+        assert_eq!(moved.deleted_files, Some(2));
+
+        git(root, &["rm", "-q", "libs/sub-new"]);
+        let removed = service.run(root, false, 100).unwrap();
+        assert_submodule_pack_matches_full(root, &removed);
+        assert_eq!(removed.deleted_files, Some(2));
     }
 
     #[test]

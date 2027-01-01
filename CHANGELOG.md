@@ -4,6 +4,13 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- Incremental scans now pick up file edits, moves and deletions inside Git
+  submodules, including changes after checkout, initialization or removal.
+  The pack format is unchanged. If an older scan still lists files from a
+  submodule that was already removed, run `repolens scan --full` once.
+
 ### Dependencies and compatibility
 
 - Building from `main` now requires Rust 1.95. The v0.2.3 tag still builds on
