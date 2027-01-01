@@ -403,10 +403,28 @@ fn emit_bootstrap_error(err: &str) {
     let message = err
         .trim_end_matches('\n')
         .replace(|c: char| c.is_control() && c != '\n', " ");
-    if message.starts_with("error: ") {
-        eprintln!("{message}");
+    let indent = if message.starts_with("error: ") {
+        ""
     } else {
-        eprintln!("error: bootstrap failed\n  {message}");
+        eprintln!("error: bootstrap failed");
+        "  "
+    };
+    for line in message.lines() {
+        if indent.len() + out::columns(line) <= 80 {
+            eprintln!("{indent}{line}");
+            continue;
+        }
+        let lines = if let Some(usage) = line.strip_prefix("Usage: ") {
+            // Wrap before an option so its value stays on the same line.
+            let mut parts = usage.split(" --");
+            let command = parts.next().unwrap_or_default();
+            let options: Vec<_> = parts.map(|part| format!("--{part}")).collect();
+            let words = std::iter::once(command).chain(options.iter().map(String::as_str));
+            out::fit_words("Usage: ", words, 80)
+        } else {
+            out::fit_words(indent, line.split(' '), 80)
+        };
+        eprintln!("{}", lines.join("\n"));
     }
 }
 

@@ -324,16 +324,19 @@ fn save_wraps_paths_losslessly_and_keeps_warning_text_beside_its_label() {
     // 70 columns fit after "  Anchor: " but not after "  Warning: ".
     let exact = format!("src/{}文.rs", "a".repeat(61));
     let long = format!("src/{}  {}.rs", "b".repeat(66), "文…".repeat(30));
+    let emoji = format!("src/{}♥️.rs", "c".repeat(65));
     let out = ok(
         d.path(),
         Some(T0),
         &[
-            "memory", "save", "--anchor", &exact, "--anchor", &long, "paths",
+            "memory", "save", "--anchor", &exact, "--anchor", &long, "--anchor", &emoji, "paths",
         ],
     );
     assert!(out.contains(&format!("  Anchor: {exact}\n")), "{out}");
+    assert!(out.contains("♥️.rs"), "{out}");
+    assert_fits_80_columns(&out);
     let mut lines = out.lines().skip(1).peekable();
-    for path in [&exact, &long] {
+    for path in [&exact, &long, &emoji] {
         for label in ["  Anchor: ", "  Warning: "] {
             let first = lines
                 .next()
@@ -352,7 +355,6 @@ fn save_wraps_paths_losslessly_and_keeps_warning_text_beside_its_label() {
             }
         }
     }
-    assert_fits_80_columns(&out);
 }
 
 fn assert_fits_80_columns(out: &str) {

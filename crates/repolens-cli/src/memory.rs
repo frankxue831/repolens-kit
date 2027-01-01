@@ -10,8 +10,9 @@ use repolens_app::memory_ops::{self, ForgetOutcome, RecallRequest, SaveOutcome, 
 use repolens_core::model::memory::GroundingStatus;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::out::{char_columns, columns as cols, cut};
+use crate::out::{columns as cols, cut, display_path, fit_words};
 use crate::resolve_root_from;
 
 #[derive(Subcommand, Debug)]
@@ -156,14 +157,7 @@ fn run_save(a: SaveArgs) -> Result<()> {
             let width = output_width();
             for anchor in &a.anchors {
                 // Keep spaces inside the path even when it spans several lines.
-                let mut path = String::with_capacity(anchor.len());
-                for c in anchor.chars() {
-                    if c.is_control() {
-                        path.extend(c.escape_debug());
-                    } else {
-                        path.push(c);
-                    }
-                }
+                let path = display_path(anchor);
                 for line in fit_words("  Anchor: ", std::iter::once(path.as_str()), width) {
                     println!("{line}");
                 }
@@ -488,73 +482,20 @@ fn expand_tabs(s: &str) -> String {
     const TAB: usize = 8;
     let mut out = String::with_capacity(s.len());
     let mut col = 0usize;
-    for c in s.chars() {
-        if c == '\t' {
+    for g in s.graphemes(true) {
+        if g == "\t" {
             let n = TAB - col % TAB;
             out.push_str(&" ".repeat(n));
             col += n;
-        } else if c.is_control() {
+        } else if g.contains(char::is_control) {
             out.push(' ');
             col += 1;
         } else {
-            out.push(c);
-            col += char_columns(c);
+            out.push_str(g);
+            col += cols(g);
         }
     }
     out
-}
-
-/// Keep the first word beside its label and align wrapped lines below it.
-fn fit_words<'a>(prefix: &str, words: impl Iterator<Item = &'a str>, width: usize) -> Vec<String> {
-    let room = width.saturating_sub(cols(prefix)).max(1);
-    let mut lines: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    // Extra spaces seen since the last word (`split(' ')` yields one empty
-    // piece per space beyond the first), kept only if the next word stays
-    // on this line.
-    let mut gap = 0usize;
-    for word in words {
-        if word.is_empty() {
-            gap += 1;
-            continue;
-        }
-        let sep = if cur.is_empty() { 0 } else { gap + 1 };
-        gap = 0;
-        if cols(&cur) + sep + cols(word) <= room {
-            cur.push_str(&" ".repeat(sep));
-            cur.push_str(word);
-            continue;
-        }
-        if !cur.is_empty() && cols(word) <= room {
-            lines.push(std::mem::take(&mut cur));
-            cur.push_str(word);
-            continue;
-        }
-        // Too wide for any line: fill the current line, then split.
-        if !cur.is_empty() {
-            if cols(&cur) + sep < room {
-                cur.push_str(&" ".repeat(sep));
-            } else {
-                lines.push(std::mem::take(&mut cur));
-            }
-        }
-        for c in word.chars() {
-            let w = char_columns(c);
-            if !cur.is_empty() && cols(&cur) + w > room {
-                lines.push(std::mem::take(&mut cur));
-            }
-            cur.push(c);
-        }
-    }
-    if !cur.is_empty() || lines.is_empty() {
-        lines.push(cur);
-    }
-    let indent = " ".repeat(cols(prefix));
-    lines[0].insert_str(0, prefix);
-    for line in &mut lines[1..] {
-        line.insert_str(0, &indent);
-    }
-    lines
 }
 
 /// Warn when an anchor names neither a file on disk nor a symbol in the

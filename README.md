@@ -278,6 +278,8 @@ cargo run -- scan --root <path>
 cargo run -- mcp                  # start MCP server over STDIO
 ```
 
+For `repolens bootstrap start`, `finish` and `abort`, errors appear as plain text on an interactive stderr. Redirect stderr or set `CI` to receive a single JSON error object. Successful commands still write JSON to stdout.
+
 Pre-push gate: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 
 ## Contributing

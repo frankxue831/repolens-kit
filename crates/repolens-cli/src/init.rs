@@ -309,7 +309,9 @@ fn render_screen(sc: &Screen) -> Vec<String> {
         out.push("Next: fill in .repolens/known-constraints.md.".into());
     }
     // Guard: no line wider than 80 columns, whatever a title or path holds.
-    out.into_iter().map(|l| fit_80(&l)).collect()
+    out.into_iter()
+        .map(|l| crate::out::cut(&l, SCREEN_WIDTH))
+        .collect()
 }
 
 /// The findings part of the screen: the same headline, rows and coverage
@@ -344,26 +346,6 @@ fn findings_block(scan: &crate::autodraft::ScanFacts) -> Vec<String> {
 
 /// Screen width every `init` line must fit in.
 pub(crate) const SCREEN_WIDTH: usize = 80;
-
-/// Last-resort guard, measured in terminal columns (wide CJK characters
-/// count 2). Rows are already fitted at a folder boundary before this.
-fn fit_80(s: &str) -> String {
-    if crate::findings::cols(s) <= SCREEN_WIDTH {
-        return s.to_string();
-    }
-    let mut cut = String::new();
-    let mut used = 0;
-    for c in s.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + w > SCREEN_WIDTH - 1 {
-            break;
-        }
-        used += w;
-        cut.push(c);
-    }
-    cut.push('…');
-    cut
-}
 
 const MAX_SCREEN_FINDINGS: usize = 3;
 
@@ -497,7 +479,7 @@ fn ci_commands_line(tools: &[(String, usize)]) -> Option<String> {
             parts.push(format!("\u{2026}and {} more", tools.len() - shown));
         }
         let line = format!("{total} CI {commands} ({})", parts.join(", "));
-        if crate::findings::cols(&line) <= budget {
+        if crate::out::columns(&line) <= budget {
             return Some(line);
         }
     }
@@ -783,7 +765,7 @@ mod tests {
         assert!(!l.iter().any(|x| x.contains("No lockfile")), "max 3");
         assert!(!l.iter().any(|x| x.starts_with("  Info")), "no Info rows");
         for x in &l {
-            assert!(crate::findings::cols(x) <= 80, "{x}");
+            assert!(crate::out::columns(x) <= 80, "{x}");
         }
     }
 
@@ -966,7 +948,7 @@ mod tests {
             .unwrap();
         assert_eq!(l[i + 1], "    12 CI commands (cargo 7, npm 3, make 2)");
         for x in &l {
-            assert!(crate::findings::cols(x) <= SCREEN_WIDTH, "too wide: {x}");
+            assert!(crate::out::columns(x) <= SCREEN_WIDTH, "too wide: {x}");
         }
     }
 
@@ -1002,7 +984,7 @@ mod tests {
             verbose: true,
         });
         for x in &l {
-            assert!(crate::findings::cols(x) <= SCREEN_WIDTH, "too wide: {x}");
+            assert!(crate::out::columns(x) <= SCREEN_WIDTH, "too wide: {x}");
         }
     }
 

@@ -126,6 +126,32 @@ mod terminal {
     }
 
     #[test]
+    fn long_usage_and_runtime_paths_fit_the_terminal() {
+        let path = format!("missing/{}tail", "文…".repeat(30));
+        for args in [&["start"][..], &["finish", "--root", &path]] {
+            let out = tty_stderr(args, false);
+            assert_eq!(out.status.code(), Some(1));
+            let text = String::from_utf8(out.stderr).unwrap();
+            for line in text.lines() {
+                let width = unicode_width::UnicodeWidthStr::width(line) + line.matches('…').count();
+                assert!(width <= 80, "{width} columns: {line}");
+            }
+            if args[0] == "start" {
+                assert!(text.contains("Usage: repolens bootstrap start"));
+                assert!(text.contains("--intended-path <INTENDED_PATHS>"));
+            } else {
+                assert!(
+                    text.lines()
+                        .map(str::trim_start)
+                        .collect::<String>()
+                        .contains(&path),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn runtime_errors_show_the_cause_without_terminal_controls() {
         let out = tty_stderr(&["abort", "--root", "/missing/\x1b[2Jbad\rpath"], false);
         assert_eq!(out.status.code(), Some(1));
