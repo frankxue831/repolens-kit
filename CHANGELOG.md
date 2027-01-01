@@ -4,13 +4,37 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
-### Wiki search
+## [0.2.3] - 2027-01-01
 
-- Tantivy 0.27 rebuilds the search cache in `.repolens/wiki/.tantivy-v7/` on
-  first use. It leaves the `.tantivy/` cache used by v0.2.2 and earlier intact.
-  Both versions use the same Markdown articles and Wiki metadata. If you switch
-  back to either version after editing articles in the other, run
-  `repolens wiki rebuild-index` with the version you are returning to.
+### Dependencies and compatibility
+
+- Replaced `serde_yaml` and `unsafe-libyaml` with `yaml_serde` and `libyaml-rs`
+  for bootstrap files, workflow analysis and Wiki frontmatter
+  ([#29](https://github.com/frankxue831/repolens-kit/pull/29)).
+- Switched CLI timestamps from `chrono` to `time`, preserving local offsets
+  and backup names ([#30](https://github.com/frankxue831/repolens-kit/pull/30)).
+- Upgraded `rmcp` to 3.17.1 and removed the temporary dependency audit
+  exception. The STDIO server preserves protocol negotiation, input schemas
+  for all 26 tools and JSON-RPC argument errors
+  ([#31](https://github.com/frankxue831/repolens-kit/pull/31)).
+- Upgraded Tantivy to 0.27.0. Concurrent callers now share one initial Wiki
+  index build. A rebuild that cannot read a listed article preserves the
+  previously committed search results
+  ([#32](https://github.com/frankxue831/repolens-kit/pull/32)).
+
+### Upgrading from v0.2.2 and rolling back
+
+Rust 1.88 remains supported. Restart your MCP server after switching binaries.
+Existing scan packs and stored memories need no migration or rescan.
+
+On first use, v0.2.3 builds a separate search cache in
+`.repolens/wiki/.tantivy-v7/` from `wiki-index.json` and the Markdown articles.
+It leaves the v0.2.2 cache in `.repolens/wiki/.tantivy/` intact. Both versions
+share the articles and metadata, so rolling back the binary keeps your edits.
+
+If you added, edited or deleted Wiki articles with the other version, run
+`repolens wiki rebuild-index --root .` once from each affected repository's
+root with the version you return to. This applies in both directions.
 
 ## [0.2.2] - 2027-01-01
 
@@ -128,7 +152,8 @@ The [original development notes](https://github.com/frankxue831/repolens-kit/blo
 preserve the earlier history. Their issue numbers belong to a separate
 development tracker.
 
-[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.2...main
+[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.3...main
+[0.2.3]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.3
 [0.2.2]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.0
