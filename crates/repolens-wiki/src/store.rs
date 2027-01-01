@@ -150,7 +150,7 @@ impl WikiStore {
             })?;
         }
 
-        let yaml = serde_yaml::to_string(article)
+        let yaml = yaml_serde::to_string(article)
             .context("Failed to serialize wiki article frontmatter")?;
 
         let content = format!("---\n{}---\n\n{}", yaml, body);
@@ -504,8 +504,9 @@ mod tests {
     #[test]
     fn write_article_creates_frontmatter() {
         let dir = TempDir::new().unwrap();
-        let article = make_article("svc-1", "UserService", ArticleType::Entity);
-        let body = "Some body content.\n";
+        let mut article = make_article("svc-1", "UserService: auth #1", ArticleType::Entity);
+        article.tags = vec!["true".into(), "null".into(), "42".into()];
+        let body = "Some body content.\n\n---\n\nNext section.\n";
 
         WikiStore::write_article(dir.path(), &article, body).unwrap();
 
@@ -516,24 +517,15 @@ mod tests {
             .join(&article.path);
         let raw = fs::read_to_string(&file_path).unwrap();
 
-        assert!(
-            raw.starts_with("---\n"),
-            "file should start with frontmatter delimiter"
-        );
-        assert!(raw.contains("id:"), "frontmatter should contain id field");
-        assert!(
-            raw.contains("title:"),
-            "frontmatter should contain title field"
-        );
-        assert!(
-            raw.contains("UserService"),
-            "frontmatter should contain the title value"
-        );
-        assert!(
-            raw.contains("---\n\n"),
-            "should have closing delimiter followed by blank line"
-        );
-        assert!(raw.ends_with(body), "file should end with the body");
+        let (header, contents) = raw
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n\n")
+            .unwrap();
+        let metadata: WikiArticle = yaml_serde::from_str(header).unwrap();
+        assert_eq!(metadata, article);
+        assert_eq!(contents, body);
+        assert_eq!(WikiStore::read_article(dir.path(), &article).unwrap(), body);
     }
 
     #[test]

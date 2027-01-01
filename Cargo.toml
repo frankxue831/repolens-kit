@@ -44,7 +44,7 @@ repolens-mcp = { path = "crates/repolens-mcp" }
 repolens-profile = { path = "crates/repolens-profile" }
 repolens-memory = { path = "crates/repolens-memory" }
 repolens-wiki = { path = "crates/repolens-wiki" }
-serde_yaml = "0.9"
+yaml_serde = "0.10.7"
 gix = { version = "0.81", default-features = false, features = ["max-performance-safe", "sha1", "status"] }
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }

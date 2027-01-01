@@ -790,7 +790,7 @@ fn ci_workflow_commands(root: &std::path::Path) -> Vec<(String, String)> {
         if !text.contains("wasm-pack") {
             continue;
         }
-        let Ok(workflow) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+        let Ok(workflow) = yaml_serde::from_str::<yaml_serde::Value>(&text) else {
             continue;
         };
         let Some(jobs) = workflow["jobs"].as_mapping() else {
@@ -810,7 +810,7 @@ fn ci_workflow_commands(root: &std::path::Path) -> Vec<(String, String)> {
                     .or_else(|| workflow["defaults"]["run"].get("working-directory"));
                 // An explicit but unknown value must not fall back to a
                 // parent default or silently select the root crate.
-                let literal = dir.map_or(Some("."), serde_yaml::Value::as_str);
+                let literal = dir.map_or(Some("."), yaml_serde::Value::as_str);
                 if let Some(cwd) = literal.and_then(|path| join_rel("", path)) {
                     commands.push((cwd, run.to_string()));
                 }
