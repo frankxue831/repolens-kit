@@ -1,0 +1,13 @@
+[advisories]
+yanked = "deny"
+unsound = "all"
+unmaintained = "all"
+unused-ignored-advisory = "deny"
+# scripts/audit-dependencies.py verifies the resolved transport and review deadline.
+ignore = [
+    { id = "RUSTSEC-2026-0462", reason = "RepoLens uses rmcp 1.4.0 as a stdio server. Neither affected Streamable HTTP client is enabled." },
+]
+
+[sources]
+unknown-git = "deny"
+unknown-registry = "deny"
