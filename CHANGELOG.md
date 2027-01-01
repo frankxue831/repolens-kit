@@ -4,6 +4,31 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+## [0.2.2] - 2027-01-01
+
+### Dependencies
+
+- Updated the locked versions of `serde_json`, `zstd`, `zstd-safe`, `rustix`,
+  `memmap2`, `faster-hex` and `rand`, along with their supporting dependencies
+  ([#25](https://github.com/frankxue831/repolens-kit/pull/25)).
+
+### Build and CI
+
+- CI checks all workspace targets on Rust 1.88.0. CI and the local pre-push
+  checks use `--locked` for Clippy and tests
+  ([#26](https://github.com/frankxue831/repolens-kit/pull/26)).
+- A [dependency audit](CONTRIBUTING.md#dependency-audits) checks RustSec
+  advisories, yanked crates and dependency sources on dependency or policy
+  changes, weekly and on manual runs. The temporary exception for the
+  disabled rmcp HTTP client expires on 2027-04-01 UTC
+  ([#27](https://github.com/frankxue831/repolens-kit/pull/27)).
+
+### Upgrading from v0.2.1
+
+Install the new binary and restart the MCP server if you use it. CLI commands
+and MCP interfaces are unchanged. Existing scan packs and stored memories
+need no migration or rescan.
+
 ## [0.2.1] - 2027-01-01
 
 ### Fixed
@@ -95,6 +120,7 @@ The [original development notes](https://github.com/frankxue831/repolens-kit/blo
 preserve the earlier history. Their issue numbers belong to a separate
 development tracker.
 
-[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.1...main
+[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.2...main
+[0.2.2]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.0
