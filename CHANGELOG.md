@@ -58,8 +58,11 @@ Untagged builds from that period reported `0.1.0`.
 ### Upgrading from untagged builds
 
 - Existing scan packs and memory stores remain readable without migration.
-  Run `repolens scan --full --root .` to collect Rust source lines for an
-  older pack. The field is omitted when the position is unknown.
+  Run `repolens scan --full --root .` to build a new pack with Rust source
+  lines. The field is omitted when the position is unknown.
+- `init` leaves existing workspace edits intact by default. It may treat
+  blank templates from earlier builds as edited because their wording
+  has changed.
 - Upgrade the CLI and restart MCP clients with the new binary before
   sharing a memory store. Older builds can still prune faded notes.
   Back up `.repolens/memory/memory.json` before downgrading.

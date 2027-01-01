@@ -55,7 +55,7 @@ Older memories without saved hashes and recalls without a usable pack report no 
 
 ## Proposed safeguards
 
-The [agent protocol](agent-protocol.md) and [workspace templates](templates/repolens/) use labels for human review. The following design ideas have no scheduled release. Use the supported arguments above for typed memory.
+The [agent protocol](agent-protocol.md) and [workspace templates](templates/repolens/) use labels for human review. The [earlier design proposal](https://github.com/frankxue831/repolens-kit/blob/725515e6ebf2564e4551cb7dea86dbc2ed515897/docs/memory-safety.md) describes a broader schema. The following ideas have no scheduled release. Use the supported arguments above for typed memory.
 
 | Proposed category | What to record today |
 |---|---|

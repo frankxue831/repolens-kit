@@ -258,9 +258,9 @@ See [memory safety](docs/memory-safety.md) for the supported fields, retention r
 - **`repolens brief` is workspace-driven today.** It composes `.repolens/` files into a deterministic markdown brief and adds a `## Runtime Freshness` section that reads `.repolens/session.json` and the git HEAD to surface the authoritative active pack and warn when `repo-overview.md` cites a stale pack id; with `--task`, it also lists files from the latest scan and saved notes that share words with the task (matched by name, not by meaning). It does not call MCP tools or use an LLM.
 - **No CI integration of the eval suite yet.** Eval is a contributor-discipline today, not a build gate.
 
-## Future directions
+## Roadmap
 
-Proposals include dedicated memory types for failed attempts and hypotheses, per-memory confidence, and aggregation of friction reports across sessions. These proposals have no scheduled release.
+Future work includes dedicated memory types for failed attempts and hypotheses, per-memory confidence, and aggregation of friction reports across sessions. Larger-scale testing with 10,000 or more notes, stronger plan validation and evaluation summaries are still open goals. These proposals have no scheduled release.
 
 ## Build & run
 

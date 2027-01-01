@@ -14,7 +14,7 @@ This protocol exists for one reason: to keep agent assumptions from quietly beco
 
 Before reading code with the intent to change it, ask RepoLens for the task-specific brief.
 
-- **Shipped (Round 3):** `repolens brief --task "<task description>"` writes `.repolens/current-agent-brief.md` deterministically from `.repolens/` workspace files. It does not yet read the scan pack, call MCP tools, or use an LLM — agents wanting richer context should still compose `get_summary` + `get_conventions` + `recall_longterm` via MCP on top of the brief.
+- `repolens brief --task "<task description>"` writes `.repolens/current-agent-brief.md`. It uses local workspace files, available scan data and saved notes to find matches for the task. Add `--stdout` to preview the brief without overwriting the file.
 - **Shipped:** `repolens state` shows the local persistence surfaces side-by-side before you rely on them: scan packs are derived and regenerable, `.repolens/memory/memory.json` is the typed memory graph, and `.repolens/session-memory.md` is unverified handoff markdown.
 - **Shipped today (MCP):** call `get_summary` (tier `standard`), then `get_conventions`, then `recall_longterm` with keywords from the task. Compose them yourself.
 
