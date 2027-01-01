@@ -6,12 +6,12 @@ RepoLens scans a repository, flags things worth knowing (unused files, files eve
 
 ## Try it (about 5 minutes)
 
-**v0.2.1** updates a locked dependency to remove an installation warning. See the [changelog](CHANGELOG.md) for upgrade notes.
+**v0.2.2** updates locked dependencies and adds automated checks for Rust 1.88 compatibility and dependency advisories. Existing v0.2.1 scan packs and memories need no migration. See the [changelog](CHANGELOG.md) for details.
 
 Build the `repolens` binary with Rust 1.88 or newer (`rustup update stable`).
 
 ```sh
-cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.1 repolens-cli
+cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.2 repolens-cli
 cd your-repo
 repolens scan --root .
 repolens init
@@ -180,7 +180,7 @@ and `returnedEdges` count the result. `truncated` is true if anything was
 left out. All edges between selected files remain in pack order. A dense
 graph can still return many edges. The node limit sets no byte or token budget.
 
-## What ships in v0.2.1
+## What ships in v0.2.2
 
 - `scan` builds a local pack. `findings` shows potential issues and their evidence. `init` drafts workspace files for review.
 - The CLI and MCP share five memory types. Recall checks optional anchors against a scan pack. `state` inventories packs, typed memory and session handoffs.
