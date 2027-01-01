@@ -22,7 +22,7 @@ cargo fmt --all                        # Format code (CI enforces this)
 bash scripts/gate.sh                   # Pre-push gate wrapper (cargo fmt + clippy -D warnings + test)
 bash scripts/verify-all.sh             # Non-cargo gates: doc-canon registry + fixture integrity (needs bash 4+; macOS ships 3.2)
 bash scripts/golden-pack-diff.sh       # Prove scan pack output is byte-identical vs a baseline ref (default main)
-cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace  # Pre-push gate (CI enforces all three)
+cargo fmt --all && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace  # Pre-push gate (CI enforces all three)
 ```
 
 Snapshot tests use `insta`. To review/update snapshots: `cargo insta review`.
@@ -113,7 +113,7 @@ When multiple agents (Claude Code, Codex, etc.) may touch this repo at once:
 
 ## Formatting & Linting
 
-No `rustfmt.toml` or `clippy.toml` — uses Rust defaults. VS Code setting `rust-analyzer.check.command` is set to `clippy`. CI enforces `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
+No `rustfmt.toml` or `clippy.toml` — uses Rust defaults. VS Code setting `rust-analyzer.check.command` is set to `clippy`. CI enforces `cargo fmt --all -- --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
 
 rustfmt collapses short `fn` signatures to one line when they fit the width budget — always run `cargo fmt --all` before committing, even if the code looks tidy.
 
