@@ -4,21 +4,42 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
+### Build requirement
+
+Building the CLI and MCP server now requires **Rust 1.95 or newer**, up from
+1.88. If you use Rust 1.88–1.94, keep the install command pinned to
+`--tag v0.2.3` until you upgrade your toolchain.
+
 ### Fixed
 
-- Incremental scans now pick up file edits, moves and deletions inside Git
-  submodules, including changes after checkout, initialization or removal.
-  The pack format is unchanged. If an older scan still lists files from a
-  submodule that was already removed, run `repolens scan --full` once.
+- Incremental scans of a parent repository could fail with `Is a directory`
+  after an edit inside a Git submodule. They now track edits, moves, deletions,
+  submodule checkout changes, initialization, deinitialization and removal.
+  They apply the same file selection rules and size limits as full scans.
+  The extra file checks can slow down incremental scans in repositories with
+  submodules ([#35](https://github.com/frankxue831/repolens-kit/pull/35)).
 
 ### Dependencies and compatibility
 
-- Building from `main` now requires Rust 1.95. The v0.2.3 tag still builds on
-  Rust 1.88. Existing scan packs, memories and Wiki indexes need no migration.
 - Updated `gix` to 0.91.0. Its `faster-hex` dependency no longer pulls in
-  `heapless` for RepoLens. This removes nine soundness warnings from the audit.
+  `heapless` for RepoLens. This removes nine soundness warnings from the audit
+  ([#34](https://github.com/frankxue831/repolens-kit/pull/34)).
 - If `gix` cannot verify ownership of a missing `core.worktree` path, it can
   now use the discovered worktree. Scans still stop if Git status cannot be read.
+
+### Upgrading from v0.2.3 and rolling back
+
+Restart your MCP server after switching binaries. Protocol negotiation and
+the input schemas of all 26 tools are unchanged. Both versions read the same
+scan packs, memories, Wiki articles and `.repolens/wiki/.tantivy-v7/` index.
+Switching between them requires no migration or index rebuild.
+
+If an older scan still lists files from an already removed submodule, run
+`repolens scan --full --root .` once from the parent repository's root.
+Otherwise, no rescan is needed. For switches to or from v0.2.2, see the
+[Wiki cache instructions](README.md#wiki-upgrades-and-rollback).
 
 ## [0.2.3] - 2027-01-01
 
@@ -168,7 +189,8 @@ The [original development notes](https://github.com/frankxue831/repolens-kit/blo
 preserve the earlier history. Their issue numbers belong to a separate
 development tracker.
 
-[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.2.3...main
+[Unreleased]: https://github.com/frankxue831/repolens-kit/compare/v0.3.0...main
+[0.3.0]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.3.0
 [0.2.3]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.3
 [0.2.2]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/frankxue831/repolens-kit/releases/tag/v0.2.1
