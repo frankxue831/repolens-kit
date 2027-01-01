@@ -3,14 +3,12 @@
 //! [`MemoryDecayEngine::decay`] applies a half-life formula (30-day half-life)
 //! to every node's importance score, applies a supersession multiplier for
 //! nodes that have been superseded by another, clamps to a minimum floor
-//! derived from access count, and prunes nodes that fall below 0.05.
-
-use std::collections::HashSet;
+//! derived from access count, and retains every node and edge.
 
 use time::OffsetDateTime;
 use tracing::{debug, info};
 
-use repolens_core::model::memory::{GroundingStatus, MemoryGraph, MemoryRelation};
+use repolens_core::model::memory::{GroundingStatus, MemoryGraph, MemoryNode, MemoryRelation};
 
 /// Importance half-life in days.
 const HALF_LIFE_DAYS: f64 = 30.0;
@@ -19,6 +17,24 @@ const HALF_LIFE_DAYS: f64 = 30.0;
 pub struct MemoryDecayEngine;
 
 impl MemoryDecayEngine {
+    /// Returns `true` when lazy decay should run: either the graph has never
+    /// been decayed, or more than one hour has elapsed since the last run.
+    ///
+    /// Callers (e.g. `recall_longterm`, `SummaryService::summarize`) use this
+    /// to amortize decay work across reads without doing it on every call.
+    pub fn should_run(graph: &MemoryGraph, now: OffsetDateTime) -> bool {
+        match graph.last_decay_run {
+            None => true,
+            Some(last) => (now - last).whole_hours() >= 1,
+        }
+    }
+
+    /// Visibility follows the current importance, including between decay runs.
+    /// Listing and explicit ID lookup always use the full graph.
+    pub fn is_faded(node: &MemoryNode) -> bool {
+        node.importance < 0.05
+    }
+
     /// Apply time/relevance decay to all nodes in `graph` and return a new
     /// [`MemoryGraph`] with updated importances.
     ///
@@ -61,23 +77,8 @@ impl MemoryDecayEngine {
     /// edge (`0.25`): pack-grounding contradiction is suggestive, not an
     /// authoritative memory-vs-memory assertion.
     ///
-    /// Nodes with `new_importance < 0.05` are pruned; edges where either
-    /// endpoint was pruned are also removed.
-    ///
-    /// The returned graph has `last_decay_run = Some(now)` and
-    /// Returns `true` when lazy decay should run: either the graph has never
-    /// been decayed, or more than one hour has elapsed since the last run.
-    ///
-    /// Callers (e.g. `recall_longterm`, `SummaryService::summarize`) use this
-    /// to amortize decay work across reads without doing it on every call.
-    pub fn should_run(graph: &MemoryGraph, now: OffsetDateTime) -> bool {
-        match graph.last_decay_run {
-            None => true,
-            Some(last) => (now - last).whole_hours() >= 1,
-        }
-    }
-
-    /// `updated_at = now`.
+    /// All nodes and links survive. Only confirmed forget removes them.
+    /// The returned graph has `last_decay_run = Some(now)` and `updated_at = now`.
     pub fn decay(graph: &MemoryGraph, now: OffsetDateTime) -> MemoryGraph {
         info!(
             nodes = graph.nodes.len(),
@@ -85,10 +86,8 @@ impl MemoryDecayEngine {
             "Starting memory decay run"
         );
 
-        let mut new_nodes = Vec::with_capacity(graph.nodes.len());
-        let mut pruned_ids: HashSet<String> = HashSet::new();
-
-        for node in &graph.nodes {
+        let mut updated = graph.clone();
+        for node in &mut updated.nodes {
             // Elapsed time since this node's importance was last brought up to
             // date: the later of its last access and its last decay. Legacy
             // nodes without `last_decayed_at` fall back to the graph-level
@@ -148,56 +147,21 @@ impl MemoryDecayEngine {
                     * contradicted_multiplier,
             );
 
-            if new_importance < 0.05 {
-                debug!(
-                    id = %node.id,
-                    old_importance = node.importance,
-                    new_importance,
-                    "Pruning memory node below threshold"
-                );
-                pruned_ids.insert(node.id.clone());
-            } else {
-                debug!(
-                    id = %node.id,
-                    old_importance = node.importance,
-                    new_importance,
-                    days_since_access,
-                    "Decayed memory node"
-                );
-                let mut updated = node.clone();
-                updated.importance = new_importance;
-                updated.importance_before_grounding =
-                    (before_grounding - new_importance > f32::EPSILON).then_some(before_grounding);
-                updated.last_decayed_at = Some(now);
-                new_nodes.push(updated);
-            }
+            debug!(
+                id = %node.id,
+                old_importance = node.importance,
+                new_importance,
+                days_since_access,
+                "Decayed memory node"
+            );
+            node.importance = new_importance;
+            node.importance_before_grounding =
+                (before_grounding - new_importance > f32::EPSILON).then_some(before_grounding);
+            node.last_decayed_at = Some(now);
         }
-
-        // Remove edges where either endpoint was pruned.
-        let new_edges = graph
-            .edges
-            .iter()
-            .filter(|e| !pruned_ids.contains(&e.source_id) && !pruned_ids.contains(&e.target_id))
-            .cloned()
-            .collect::<Vec<_>>();
-
-        info!(
-            nodes_before = graph.nodes.len(),
-            nodes_after = new_nodes.len(),
-            pruned = pruned_ids.len(),
-            edges_before = graph.edges.len(),
-            edges_after = new_edges.len(),
-            "Memory decay run complete"
-        );
-
-        MemoryGraph {
-            schema_version: graph.schema_version.clone(),
-            repo_root: graph.repo_root.clone(),
-            nodes: new_nodes,
-            edges: new_edges,
-            last_decay_run: Some(now),
-            updated_at: now,
-        }
+        updated.last_decay_run = Some(now);
+        updated.updated_at = now;
+        updated
     }
 }
 
@@ -449,13 +413,11 @@ mod tests {
     }
 
     #[test]
-    fn nodes_below_threshold_are_pruned() {
+    fn faded_nodes_keep_their_identity_and_edges() {
         let now = OffsetDateTime::now_utc();
         let very_old = now - Duration::days(365);
         let mut graph = empty_graph();
-        // Very low importance + very old + no access floor → should drop below 0.05
-        graph.nodes.push(make_node_at("tiny", 0.04, very_old, 0));
-        // A healthy node that should survive
+        graph.nodes.push(make_node_at("tiny", 0.5, very_old, 0));
         graph.nodes.push(make_node_at("healthy", 0.8, now, 0));
         // Edge from healthy → tiny
         graph.edges.push(MemoryEdge {
@@ -466,12 +428,13 @@ mod tests {
 
         let result = MemoryDecayEngine::decay(&graph, now);
 
-        assert_eq!(result.nodes.len(), 1, "tiny node should be pruned");
-        assert_eq!(result.nodes[0].id, "healthy");
-        assert!(
-            result.edges.is_empty(),
-            "edge to pruned node should be removed"
-        );
+        assert_eq!(result.nodes.len(), 2);
+        assert_eq!(result.nodes[0].id, "tiny");
+        assert_eq!(result.nodes[0].content, graph.nodes[0].content);
+        assert!(result.nodes[0].importance < 0.05);
+        assert_eq!(result.nodes[0].last_decayed_at, Some(now));
+        assert_eq!(result.nodes[1].id, "healthy");
+        assert_eq!(result.edges, graph.edges);
     }
 
     #[test]
@@ -669,24 +632,20 @@ mod tests {
     }
 
     #[test]
-    fn contradicted_grounding_still_prunable_below_threshold() {
+    fn contradicted_note_can_fade_while_the_cutoff_itself_is_visible() {
         let now = OffsetDateTime::now_utc();
         let mut graph = empty_graph();
-        // Fresh, no access floor, importance just below 0.1. The 0.5x
-        // Contradicted multiplier drops "doomed" under the 0.05 prune threshold
-        // — no auto-delete logic, but also no special protection. The identical
-        // neutral "survivor" proves the multiplier is what causes the prune.
-        let mut doomed = make_node_at("doomed", 0.08, now, 0);
-        doomed.last_grounding = Some(GroundingStatus::Contradicted);
-        graph.nodes.push(doomed);
-        graph.nodes.push(make_node_at("survivor", 0.08, now, 0));
+        let mut note = make_node_at("contradicted", 0.08, now, 0);
+        note.last_grounding = Some(GroundingStatus::Contradicted);
+        graph.nodes.push(note);
+        graph.nodes.push(make_node_at("neutral", 0.08, now, 0));
+        graph.nodes.push(make_node_at("boundary", 0.05, now, 0));
 
         let result = MemoryDecayEngine::decay(&graph, now);
-
-        // doomed: 0.08 * 1.0 * 0.5 = 0.04 < 0.05 → pruned.
-        // survivor: 0.08 * 1.0 = 0.08 ≥ 0.05 → kept.
-        assert_eq!(result.nodes.len(), 1, "only the survivor should remain");
-        assert_eq!(result.nodes[0].id, "survivor");
+        assert_eq!(result.nodes.len(), 3);
+        assert!(MemoryDecayEngine::is_faded(&result.nodes[0]));
+        assert!(!MemoryDecayEngine::is_faded(&result.nodes[1]));
+        assert!(!MemoryDecayEngine::is_faded(&result.nodes[2]));
     }
 
     // --- Clock-forward checks of the advertised 30-day half-life -----------

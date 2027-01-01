@@ -7,7 +7,7 @@
 //!   (30-day half-life), with floors (access count, Confirmed grounding) and
 //!   multipliers (supersedes 0.5, contradicts-edge 0.25, Contradicted
 //!   grounding 0.5). It runs lazily on recall_longterm / get_summary when the
-//!   last run is over an hour old. Nodes below 0.05 are pruned.
+//!   last run is over an hour old. Faded nodes remain in the store.
 //! - recall_longterm ranks by keyword_score * importance.
 //! - Grounding is presence-only: an anchor is Confirmed when its file path
 //!   (or qualified symbol) exists in the latest scan pack, Contradicted when
@@ -602,4 +602,217 @@ fn edited_anchor_is_reported_after_normal_incremental_rescan() {
         &[],
         &["src/auth.rs"],
     );
+}
+
+fn cli(root: &Path, args: &[&str]) -> String {
+    let out = Command::new(bin())
+        .current_dir(root)
+        .args(args)
+        .env_remove("REPOLENS_CLOCK_OVERRIDE")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Both anchors resolve so compact/standard summaries cannot hide a broken
+/// cutoff filter. The older note is due for decay but hasn't run it yet.
+fn linked_notes(root: &Path) -> (String, String) {
+    write_repo(root);
+    scan(root);
+    let old = Mcp::start(root, Some("2000-01-01T00:00:00Z"))
+        .memorize("rollout archived", &["src/auth.rs"]);
+    let current = Mcp::start(root, None).call(
+        "memorize_insight",
+        serde_json::json!({
+            "content": "rollout current", "type": "DECISION",
+            "anchors": ["src/auth.rs"], "supersedes": old
+        }),
+    );
+    (old, current["id"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn faded_notes_survive_live_recall_and_all_summary_tiers() {
+    use repolens_memory::store::MemoryStore;
+    use serde_json::json;
+
+    // Give each writer its own graph. The second call must still filter
+    // results while lazy decay skips the recently processed graph.
+    for path in ["cli", "mcp", "compact", "standard", "full"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (old, current) = linked_notes(root);
+        let before = MemoryStore::load(root).unwrap();
+        assert_eq!(before.edges.len(), 1);
+        let mut mcp = Mcp::start(root, None);
+        for _ in 0..2 {
+            match path {
+                "cli" => {
+                    let out = cli(root, &["memory", "recall", "rollout"]);
+                    assert!(
+                        out.contains("rollout current") && out.contains("hidden"),
+                        "{out}"
+                    );
+                    assert!(!out.contains("rollout archived"), "{out}");
+                }
+                "mcp" => {
+                    let data = mcp.call(
+                        "recall_longterm",
+                        json!({"query": "rollout", "minImportance": 0.0}),
+                    );
+                    assert_eq!(data["total"], 1, "{data}");
+                    assert_eq!(data["results"][0]["id"], current);
+                }
+                detail => {
+                    let data = mcp.call("get_summary", json!({"root": root, "detail": detail}));
+                    let insights = data["memoryInsights"].as_array().unwrap();
+                    assert_eq!(insights.len(), 1, "{path}: {insights:?}");
+                    assert_eq!(insights[0]["id"], current);
+                }
+            }
+        }
+        let after = MemoryStore::load(root).unwrap();
+        assert_eq!(after.edges, before.edges, "{path}");
+        assert_eq!(after.nodes.len(), 2, "{path}");
+        let hidden = after.nodes.iter().find(|n| n.id == old).unwrap();
+        assert_eq!(hidden.content, "rollout archived");
+        assert_eq!(hidden.access_count, 0);
+        assert!(hidden.last_grounded_at.is_none());
+        let listed = cli(root, &["memory", "list"]);
+        assert!(listed.contains(&old) && listed.contains("rollout archived"));
+    }
+}
+
+#[test]
+fn faded_notes_stay_out_of_briefs_and_query_deletion_even_before_recall() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (old, current) = linked_notes(root);
+    let graph = root.join(".repolens/memory/memory.json");
+    let before = fs::read(&graph).unwrap();
+    let brief = cli(root, &["brief", "--stdout", "--task", "rollout"]);
+    assert!(brief.contains("rollout current"), "{brief}");
+    assert!(!brief.contains("rollout archived"), "{brief}");
+    let mut mcp = Mcp::start(root, None);
+    let dry = mcp.call("forget_insight", json!({"query": "rollout"}));
+    assert_eq!(dry["matches"].as_array().unwrap().len(), 1, "{dry}");
+    assert_eq!(dry["matches"][0]["id"], current);
+    let miss = mcp.call(
+        "forget_insight",
+        json!({"query": "archived", "confirm": true}),
+    );
+    assert_eq!(miss["status"], "not_found", "{miss}");
+    assert_eq!(fs::read(&graph).unwrap(), before);
+    let deleted = mcp.call(
+        "forget_insight",
+        json!({"query": "rollout", "confirm": true}),
+    );
+    assert_eq!(deleted["removedIds"], json!([current]));
+    assert!(cli(root, &["memory", "list"]).contains(&old));
+}
+
+#[test]
+fn faded_notes_require_confirmed_id_deletion() {
+    use repolens_memory::store::MemoryStore;
+    use serde_json::json;
+    for via_cli in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (old, current) = linked_notes(root);
+        let mut mcp = Mcp::start(root, None);
+        assert!(mcp.recall("archived").is_empty());
+        let graph = root.join(".repolens/memory/memory.json");
+        let before = fs::read(&graph).unwrap();
+        if via_cli {
+            assert!(cli(root, &["memory", "forget", &old]).contains(&old));
+            assert_eq!(fs::read(&graph).unwrap(), before);
+            cli(root, &["memory", "forget", &old, "--yes"]);
+        } else {
+            let dry = mcp.call("forget_insight", json!({"id": old}));
+            assert_eq!(dry["matches"][0]["id"], old);
+            assert_eq!(fs::read(&graph).unwrap(), before);
+            let deleted = mcp.call("forget_insight", json!({"id": old, "confirm": true}));
+            assert_eq!(deleted["removedIds"], json!([old]));
+        }
+        let after = MemoryStore::load(root).unwrap();
+        assert_eq!(after.nodes.len(), 1);
+        assert_eq!(after.nodes[0].id, current);
+        assert!(after.edges.is_empty());
+    }
+}
+
+#[test]
+fn faded_notes_remain_safe_from_query_deletion_after_regrounding() {
+    use repolens_core::model::memory::GroundingStatus;
+    use repolens_memory::store::MemoryStore;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (old, _) = linked_notes(root);
+    let mut mcp = Mcp::start(root, None);
+    assert!(mcp.recall("archived").is_empty());
+
+    // A subsequent scan can confirm the anchor. Make the next decay due
+    // without waiting an hour. Its preview would raise the importance floor.
+    scan(root);
+    {
+        let mut guard = MemoryStore::lock(root).unwrap();
+        let note = guard.graph().nodes.iter().find(|n| n.id == old).unwrap();
+        assert_eq!(note.last_grounding, Some(GroundingStatus::Confirmed));
+        assert!(note.importance < 0.05);
+        guard.graph_mut().last_decay_run = None;
+        guard.save().unwrap();
+    }
+    let graph = root.join(".repolens/memory/memory.json");
+    let before = fs::read(&graph).unwrap();
+    let dry = mcp.call("forget_insight", json!({"query": "archived"}));
+    assert_eq!(dry["matches"], json!([]));
+    let result = mcp.call(
+        "forget_insight",
+        json!({"query": "archived", "confirm": true}),
+    );
+    assert_eq!(result["status"], "not_found");
+    assert_eq!(fs::read(&graph).unwrap(), before);
+}
+
+#[test]
+fn faded_notes_hidden_by_simulated_grounding_require_id_deletion() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_repo(root);
+    scan(root);
+    let old = Mcp::start(root, Some(T0)).memorize("archived rollout", &["src/missing.rs"]);
+    let graph = root.join(".repolens/memory/memory.json");
+    let before = fs::read(&graph).unwrap();
+
+    // At 90 days, 0.5 decays to 0.0625. The missing anchor brings it
+    // below the cutoff only when using the current pack in the simulation.
+    let t90 = "2026-04-01T00:00:00Z";
+    let mut mcp = Mcp::start(root, Some(t90));
+    assert!(mcp.recall("archived").is_empty());
+    let dry = mcp.call("forget_insight", json!({"query": "archived"}));
+    assert_eq!(dry["matches"], json!([]));
+    let result = mcp.call(
+        "forget_insight",
+        json!({"query": "archived", "confirm": true}),
+    );
+    assert_eq!(result["status"], "not_found");
+    let brief = Command::new(bin())
+        .current_dir(root)
+        .args(["brief", "--stdout", "--task", "rollout"])
+        .env("REPOLENS_CLOCK_OVERRIDE", t90)
+        .output()
+        .unwrap();
+    assert!(brief.status.success(), "{brief:?}");
+    assert!(!String::from_utf8(brief.stdout)
+        .unwrap()
+        .contains("archived rollout"));
+    assert_eq!(fs::read(&graph).unwrap(), before);
+    let deleted = mcp.call("forget_insight", json!({"id": old, "confirm": true}));
+    assert_eq!(deleted["removedIds"], json!([old]));
 }

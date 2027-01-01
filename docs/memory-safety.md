@@ -145,14 +145,15 @@ active ──────────► superseded   (newer memory replaces; vi
    │
    ├─────────────► contradicted (Contradicts edge or Contradicted grounding: faster decay)
    │
-   ├─────────────► expired      (importance falls below threshold; pruned)
+   ├─────────────► faded        (importance below 0.05, retained with links)
    │
    └─────────────► pending_review (human has flagged for re-verification)
 ```
 
 Notes:
 
-- Today, `status` is implicit: a node either exists (active) or has been pruned (its importance fell below the pruning threshold). The richer status is part of the v0.1 schema.
+- Visibility is computed from importance. Recall, summaries and task briefs skip faded notes. Decay retains the notes and their links, and `repolens memory list` still shows them. The richer `status` field is part of the v0.1 target.
+- Keyword deletion skips notes hidden in storage or in the recall preview. Removing a faded note requires its id and explicit confirmation. This also removes its incident edges.
 - A `superseded` memory is preserved for history — never silently deleted.
 - A `contradicted` memory does not auto-disappear; it sticks around so future agents can see "we used to believe this" and learn.
 

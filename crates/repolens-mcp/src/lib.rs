@@ -716,7 +716,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "forget_insight",
-        description = "Delete stored memories. Dry-run by default (confirm=true to actually delete)."
+        description = "Preview memory deletion by ID or keyword. Queries skip faded memories. Use an ID to select a faded memory. Set confirm=true to delete."
     )]
     fn forget_insight(
         &self,

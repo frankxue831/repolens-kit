@@ -9,6 +9,7 @@
 use repolens_app::memory_ops::{content_terms, memory_type_name, stem, tokenize};
 use repolens_core::model::file_entry::FileEntry;
 use repolens_core::model::memory::MemoryNode;
+use repolens_memory::decay::MemoryDecayEngine;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -162,6 +163,7 @@ pub(crate) fn match_task(
 
     let mut matched_notes: Vec<NoteMatch> = notes
         .iter()
+        .filter(|n| !MemoryDecayEngine::is_faded(n))
         .filter_map(|n| {
             let mut tokens: BTreeSet<String> =
                 tokenize(&n.content).iter().map(|t| stem(t)).collect();

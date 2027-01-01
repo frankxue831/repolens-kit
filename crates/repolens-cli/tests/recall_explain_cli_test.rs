@@ -1,5 +1,5 @@
 //! #14: recall explains the grounding penalty, says when faded matches
-//! were removed, and notes anchored files changed since a note was saved.
+//! are hidden, and notes anchored files changed since a note was saved.
 
 use std::fs;
 use std::path::Path;
@@ -137,7 +137,7 @@ fn score_line_shows_the_grounding_factor_only_when_it_applies() {
 }
 
 #[test]
-fn faded_matches_are_reported_as_removed() {
+fn simulated_recall_explains_hidden_matches_without_deleting_them() {
     let d = repo();
     ok(d.path(), Some(T0), &["scan", "--root", "."]);
     save(
@@ -149,29 +149,35 @@ fn faded_matches_are_reported_as_removed() {
     save(d.path(), &["--anchor", "does/not/gone.rs", "sm4 gone note"]);
     save(d.path(), &["--anchor", "does/not/away.rs", "sm4 away note"]);
 
-    // All matches removed: exactly two lines.
+    let graph = d.path().join(".repolens/memory/memory.json");
+    let before = fs::read(&graph).unwrap();
+
+    // All matches hidden: exactly two lines.
     let out = ok(d.path(), Some(T90), &["memory", "recall", "anchor"]);
     assert_eq!(
         out,
         "No memory to show for \"anchor\".\n\
-         1 match was removed: it went unused and faded below the recall cutoff.\n"
+         1 match is hidden by decay. Run `repolens memory list` to inspect.\n"
     );
 
-    // One shown, one removed: the line once, after a blank line.
+    // One shown, one hidden: the line once, after a blank line.
     let out = ok(d.path(), Some(T90), &["memory", "recall", "ghost"]);
     assert_width(&out);
-    let line = "1 more match was removed: it went unused and faded below the recall cutoff.";
+    let line = "1 more match is hidden by decay. Run `repolens memory list` to inspect.";
     assert_eq!(out.matches(line).count(), 1, "{out}");
     assert!(out.ends_with(&format!("\n\n{line}\n")), "{out}");
-    assert!(!out.contains("hidden"), "{out}");
+    assert!(!out.contains("removed"), "{out}");
     assert!(!out.contains("No saved memory matches"), "{out}");
 
     // Plural.
     let out = ok(d.path(), Some(T90), &["memory", "recall", "sm4"]);
     assert_width(&out);
-    assert!(out.ends_with(
-        "\n\n2 more matches were removed: they went unused and faded below the recall cutoff.\n"
-    ), "{out}");
+    assert!(
+        out.ends_with(
+            "\n\n2 more matches are hidden by decay. Run `repolens memory list` to inspect.\n"
+        ),
+        "{out}"
+    );
 
     // Every form picks "match" or "matches"; never "match(es)".
     for q in ["anchor", "ghost", "sm4"] {
@@ -179,7 +185,7 @@ fn faded_matches_are_reported_as_removed() {
         assert!(!out.contains("(es)"), "{out}");
     }
 
-    // --type applies: the removed matches are PATTERNs.
+    // --type applies: the hidden matches are PATTERNs.
     let out = ok(
         d.path(),
         Some(T90),
@@ -190,8 +196,9 @@ fn faded_matches_are_reported_as_removed() {
     // Stop-word queries keep their own message.
     let out = ok(d.path(), Some(T90), &["memory", "recall", "the of"]);
     assert!(out.starts_with("No usable search terms"), "{out}");
-    assert!(!out.contains("removed"), "{out}");
+    assert!(!out.contains("hidden"), "{out}");
     assert!(!out.contains("0.05"), "{out}");
+    assert_eq!(fs::read(&graph).unwrap(), before);
 }
 
 #[test]
