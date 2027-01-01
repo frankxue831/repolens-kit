@@ -164,6 +164,7 @@ pub fn extract_from_source(source: &str) -> Vec<Relationship> {
                     rel_type: rel_type.to_string(),
                     target_name: target,
                     detail,
+                    source_line: None,
                 });
             }
         };

@@ -438,6 +438,7 @@ impl GraphBuilder {
                                 target: target_path,
                                 edge_type: rel.rel_type.clone(),
                                 detail,
+                                source_line: rel.source_line,
                             });
                         }
                         None => {
@@ -2028,6 +2029,7 @@ mod tests {
             rel_type: "calls".to_string(),
             target_name: target.to_string(),
             detail: detail.to_string(),
+            source_line: None,
         };
 
         // crate-rooted: crate::util::run resolves via included_paths and
@@ -2059,6 +2061,7 @@ mod tests {
             rel_type: "imports".to_string(),
             target_name: p.to_string(),
             detail: p.to_string(),
+            source_line: None,
         };
         let rels = vec![
             imp("github.com/spf13/cobra"),
@@ -2120,6 +2123,7 @@ mod tests {
             rel_type: "calls".to_string(),
             target_name: "helper".to_string(),
             detail: "helper".to_string(),
+            source_line: None,
         };
         assert_eq!(
             resolve_target("src/main.go", "Go", &rel, &ctx),

@@ -29,6 +29,10 @@ pub struct GraphEdge {
     /// Optional detail about the relationship (e.g., import symbol name, method called).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// One-based start of the first resolved import or call in the source
+    /// file for this edge. Older packs and unpositioned edges omit it.
+    #[serde(rename = "sourceLine", skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<u32>,
 }
 
 /// The complete file-level dependency graph stored in `graph.json`.

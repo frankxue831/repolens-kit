@@ -12,6 +12,8 @@ pub struct Relationship {
     pub target_name: String,
     /// Additional context: full import path, method signature, etc.
     pub detail: String,
+    /// One-based start of the source statement or expression, when known.
+    pub source_line: Option<u32>,
 }
 
 /// Relationship type for a type-only import: a Python import inside

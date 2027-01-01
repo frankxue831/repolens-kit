@@ -1301,6 +1301,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rust_edge_source_lines_match_full_and_incremental_scans_after_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir_all(root.join("src")).unwrap();
+        let source = "mod helper;\nuse crate::helper::run;\nfn main() {\n    run();\n}\n";
+        let main = root.join("src/main.rs");
+        fs::write(&main, source).unwrap();
+        fs::write(root.join("src/helper.rs"), "pub fn run() {}\n").unwrap();
+        git(root, &["add", "src"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "init",
+            ],
+        );
+
+        let scan = |full: bool, call_line: u32| {
+            let result = ScanService::new().run(root, full, 100).unwrap();
+            assert_eq!(result.scan_mode, if full { "full" } else { "incremental" });
+            let bytes = fs::read(result.pack_dir.join("graph.json")).unwrap();
+            let graph: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let edges = graph["edges"].as_array().unwrap();
+            let edge = |ty: &str| edges.iter().find(|e| e["type"] == ty).unwrap();
+            assert_eq!(edge("calls")["sourceLine"], call_line, "{graph}");
+            assert_eq!(edge("imports")["sourceLine"], 2, "{graph}");
+            graph
+        };
+        let original = scan(true, 4);
+        assert_eq!(scan(false, 4), original, "carried-forward file");
+        fs::write(main, source.replace("    run();", "\n    run();")).unwrap();
+        assert_eq!(scan(false, 5), scan(true, 5), "edited file");
+    }
+
     /// Committed repo with `src/a.rs` and `src/keep.rs`, plus a clean full scan.
     fn committed_repo_with_base_scan() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

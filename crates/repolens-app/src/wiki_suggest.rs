@@ -285,6 +285,7 @@ mod tests {
                     target: tgt.to_string(),
                     edge_type: "imports".to_string(),
                     detail: None,
+                    source_line: None,
                 })
                 .collect(),
         }

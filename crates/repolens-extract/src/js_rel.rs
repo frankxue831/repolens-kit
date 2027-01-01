@@ -416,6 +416,7 @@ fn add_rel(
             rel_type: rel_type.to_string(),
             target_name: target_name.to_string(),
             detail: detail.to_string(),
+            source_line: None,
         });
     }
 }

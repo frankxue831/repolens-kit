@@ -161,14 +161,16 @@ fn collect_relationships(
         if node.kind() == "mod_item" && node.child_by_field_name("body").is_none() {
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, src);
-                add_rel("declares", name, CFG_TEST_DETAIL, rels, seen);
+                add_rel("declares", name, CFG_TEST_DETAIL, None, rels, seen);
             }
         }
         return;
     }
     match node.kind() {
         "use_declaration" => {
-            flatten_use_tree(node, src, "", rels, seen);
+            // Every leaf of a grouped import starts at the same declaration,
+            // even when the use list spans several lines.
+            flatten_use_tree(node, src, "", start_line(node), rels, seen);
             return;
         }
         "impl_item" => {
@@ -206,10 +208,15 @@ fn collect_relationships(
     }
 }
 
+fn start_line(node: tree_sitter::Node) -> u32 {
+    node.start_position().row as u32 + 1
+}
+
 fn flatten_use_tree(
     node: tree_sitter::Node,
     src: &[u8],
     prefix: &str,
+    source_line: u32,
     rels: &mut Vec<Relationship>,
     seen: &mut HashSet<String>,
 ) {
@@ -218,7 +225,7 @@ fn flatten_use_tree(
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 if child.is_named() {
-                    flatten_use_tree(child, src, prefix, rels, seen);
+                    flatten_use_tree(child, src, prefix, source_line, rels, seen);
                 }
             }
         }
@@ -226,7 +233,7 @@ fn flatten_use_tree(
             let full_path = join_prefix(prefix, node_text(node, src));
             if !is_stdlib_path(&full_path) {
                 let target = full_path.rsplit("::").next().unwrap_or(&full_path);
-                add_rel("imports", target, &full_path, rels, seen);
+                add_rel("imports", target, &full_path, Some(source_line), rels, seen);
             }
         }
         "scoped_use_list" => {
@@ -236,14 +243,14 @@ fn flatten_use_tree(
                 .unwrap_or("");
             let new_prefix = join_prefix(prefix, path_text);
             if let Some(list) = node.child_by_field_name("list") {
-                flatten_use_tree(list, src, &new_prefix, rels, seen);
+                flatten_use_tree(list, src, &new_prefix, source_line, rels, seen);
             }
         }
         "use_list" => {
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 if child.is_named() {
-                    flatten_use_tree(child, src, prefix, rels, seen);
+                    flatten_use_tree(child, src, prefix, source_line, rels, seen);
                 }
             }
         }
@@ -257,7 +264,7 @@ fn flatten_use_tree(
                         Some(a) => node_text(a, src),
                         None => full_path.rsplit("::").next().unwrap_or(&full_path),
                     };
-                    add_rel("imports", target, &full_path, rels, seen);
+                    add_rel("imports", target, &full_path, Some(source_line), rels, seen);
                 }
             }
         }
@@ -274,12 +281,12 @@ fn flatten_use_tree(
                 None => prefix.to_string(),
             };
             if !is_stdlib_path(&detail) {
-                add_rel("imports", "*", &detail, rels, seen);
+                add_rel("imports", "*", &detail, Some(source_line), rels, seen);
             }
         }
         "self" if !prefix.is_empty() && !is_stdlib_path(prefix) => {
             let target = prefix.rsplit("::").next().unwrap_or(prefix);
-            add_rel("imports", target, prefix, rels, seen);
+            add_rel("imports", target, prefix, Some(source_line), rels, seen);
         }
         _ => {}
     }
@@ -309,7 +316,7 @@ fn extract_call(
             if std_aliases.contains(name) {
                 return;
             }
-            add_rel("calls", name, name, rels, seen);
+            add_rel("calls", name, name, Some(start_line(node)), rels, seen);
         }
         "scoped_identifier" => {
             let full = node_text(func, src);
@@ -350,7 +357,7 @@ fn extract_call(
             } else {
                 last
             };
-            add_rel("calls", target, full, rels, seen);
+            add_rel("calls", target, full, Some(start_line(node)), rels, seen);
         }
         _ => {}
     }
@@ -378,7 +385,7 @@ fn extract_impl_relationships(
     if let Some(trait_node) = node.child_by_field_name("trait") {
         let trait_text = node_text(trait_node, src);
         let trait_name = trait_text.rsplit("::").next().unwrap_or(trait_text);
-        add_rel("implements", trait_name, trait_text, rels, seen);
+        add_rel("implements", trait_name, trait_text, None, rels, seen);
     }
 
     if let Some(type_node) = node.child_by_field_name("type") {
@@ -428,7 +435,7 @@ fn extract_mod_declaration(
     }
     if let Some(name_node) = node.child_by_field_name("name") {
         let name = node_text(name_node, src);
-        add_rel("declares", name, name, rels, seen);
+        add_rel("declares", name, name, None, rels, seen);
     }
 }
 
@@ -550,7 +557,7 @@ fn collect_type_identifiers(
         "type_identifier" => {
             let name = node_text(node, src);
             if should_emit_type_ref(name) {
-                add_rel("type_ref", name, name, rels, seen);
+                add_rel("type_ref", name, name, None, rels, seen);
             }
         }
         "scoped_type_identifier" => {
@@ -558,7 +565,7 @@ fn collect_type_identifiers(
                 let name = node_text(name_node, src);
                 if should_emit_type_ref(name) {
                     let full_text = node_text(node, src);
-                    add_rel("type_ref", name, full_text, rels, seen);
+                    add_rel("type_ref", name, full_text, None, rels, seen);
                 }
             }
         }
@@ -584,6 +591,7 @@ fn add_rel(
     rel_type: &str,
     target_name: &str,
     detail: &str,
+    source_line: Option<u32>,
     rels: &mut Vec<Relationship>,
     seen: &mut HashSet<String>,
 ) {
@@ -600,6 +608,7 @@ fn add_rel(
             rel_type: rel_type.to_string(),
             target_name: target_name.to_string(),
             detail: detail.to_string(),
+            source_line,
         });
     }
 }

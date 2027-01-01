@@ -220,6 +220,8 @@ struct CallerEntry {
     edge_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_line: Option<u32>,
 }
 
 pub fn handle_get_callers(
@@ -251,6 +253,7 @@ pub fn handle_get_callers(
             source: e.source.clone(),
             edge_type: e.edge_type.clone(),
             detail: e.detail.clone(),
+            source_line: e.source_line,
         })
         .collect();
 
@@ -353,6 +356,8 @@ struct DependencyEntry {
     edge_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_line: Option<u32>,
 }
 
 pub fn handle_get_dependencies(
@@ -384,6 +389,7 @@ pub fn handle_get_dependencies(
             target: e.target.clone(),
             edge_type: e.edge_type.clone(),
             detail: e.detail.clone(),
+            source_line: e.source_line,
         })
         .collect();
 

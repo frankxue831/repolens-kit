@@ -741,16 +741,87 @@ fn get_callers_returns_calls_edges_for_rust() {
         serde_json::from_str(&server.call_get_callers(&pack, "src/helper.rs", None)).unwrap();
 
     let callers = json["callers"].as_array().unwrap();
-    assert!(
-        callers
-            .iter()
-            .any(|c| c["source"] == "src/main.rs" && c["edgeType"] == "calls"),
-        "main.rs should be a calls-typed caller of helper.rs: {json}"
-    );
+    let call = callers.iter().find(|c| c["edgeType"] == "calls").unwrap();
+    assert_eq!(call["source"], "src/main.rs");
+    assert_eq!(call["sourceLine"], 4, "call site in main.rs: {json}");
     assert!(
         json["edgeTypeBreakdown"]["calls"].as_u64().unwrap_or(0) >= 1,
         "breakdown must include the calls bucket: {json}"
     );
+}
+
+#[test]
+fn rust_source_lines_follow_the_first_resolved_edge_across_graph_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        "mod helper;\nuse crate::helper::{\n    run,\n    stop,\n};\nfn main() {\n    run();\n    run();\n    stop();\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/helper.rs"),
+        "pub fn run() {}\npub fn stop() {}\n",
+    )
+    .unwrap();
+    let pack = ScanService::new().run(root, true, 100).unwrap().pack_dir;
+    let pack_path = pack.to_str().unwrap();
+    let server = RepoLensMcpServer::new();
+    let views = || {
+        [
+            (server.call_get_graph(pack_path, None), "edges", "type"),
+            (
+                server.call_get_graph(pack_path, Some("src/main.rs")),
+                "edges",
+                "type",
+            ),
+            (
+                server.call_get_callers(pack_path, "src/helper.rs", None),
+                "callers",
+                "edgeType",
+            ),
+            (
+                server.call_get_dependencies(pack_path, "src/main.rs", None),
+                "dependencies",
+                "edgeType",
+            ),
+        ]
+    };
+
+    for (result, field, kind) in views() {
+        let data: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let edges = data[field].as_array().unwrap();
+        assert_eq!(edges.len(), 3, "{result}");
+        let edge = |ty: &str| edges.iter().find(|e| e[kind] == ty).unwrap();
+        assert_eq!(edge("imports")["sourceLine"], 2, "{result}");
+        assert_eq!(edge("imports")["detail"], "crate::helper::run");
+        assert_eq!(edge("calls")["sourceLine"], 7, "{result}");
+        assert_eq!(edge("calls")["detail"], "run");
+        assert!(edge("declares").get("sourceLine").is_none());
+        if field == "callers" {
+            assert_eq!(data["totalCallers"], 3);
+            assert_eq!(data["edgeTypeBreakdown"]["calls"], 1);
+            assert_eq!(data["callEdgeCoverage"], "java-and-rust");
+        }
+    }
+
+    // Older Rust packs have the same edges with no recorded positions.
+    let path = pack.join("graph.json");
+    let mut graph: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for edge in graph["edges"].as_array_mut().unwrap() {
+        edge.as_object_mut().unwrap().remove("sourceLine");
+    }
+    fs::write(path, serde_json::to_vec(&graph).unwrap()).unwrap();
+    for (result, field, _) in views() {
+        let data: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let edges = data[field].as_array().unwrap();
+        assert_eq!(edges.len(), 3, "{result}");
+        assert!(
+            edges.iter().all(|e| e.get("sourceLine").is_none()),
+            "{result}"
+        );
+    }
 }
 
 #[test]
@@ -1765,6 +1836,7 @@ fn get_dependencies_returns_outgoing_edges() {
             .any(|d| d["target"] == "src/main/java/com/example/Helper.java"),
         "App.java should depend on Helper.java, deps: {deps:?}"
     );
+    assert!(deps.iter().all(|d| d.get("sourceLine").is_none()));
     assert_eq!(json["totalDependencies"], deps.len());
 }
 

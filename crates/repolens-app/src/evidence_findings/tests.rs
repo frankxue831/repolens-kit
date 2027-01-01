@@ -527,6 +527,7 @@ fn fan_in_test_graph(hub: &str, leaf_count: usize) -> FileGraph {
             target: hub.into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         })
         .collect();
     FileGraph { nodes, edges }
@@ -681,6 +682,7 @@ fn high_fan_in_caps_findings_and_discloses_omission() {
                 target: format!("src/hub_{hub:02}.rs"),
                 edge_type: "imports".into(),
                 detail: None,
+                source_line: None,
             });
         }
     }
@@ -742,6 +744,7 @@ fn high_fan_in_aggregates_multiple_files_into_one_finding() {
                 target: format!("src/leaf_{hub:02}.rs"),
                 edge_type: "imports".into(),
                 detail: None,
+                source_line: None,
             });
         }
     }
@@ -815,12 +818,14 @@ fn high_fan_in_mixed_indicator_filters_indicator_paths_from_scope() {
             target: "src/lib.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         });
         edges.push(GraphEdge {
             source: format!("src/imp_leaf_{importer}.rs"),
             target: "src/some_leaf.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         });
     }
     for importer in 0..3 {
@@ -1168,12 +1173,14 @@ fn dependency_cycles_scope_languages_narrows_to_files_in_cycles() {
             target: "src/b.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         },
         GraphEdge {
             source: "src/b.rs".into(),
             target: "src/a.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         },
     ];
     let graph = FileGraph { nodes, edges };
@@ -1225,12 +1232,14 @@ fn dependency_cycles_names_member_files_and_gives_concrete_action() {
             target: "src/b.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         },
         GraphEdge {
             source: "src/b.rs".into(),
             target: "src/a.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         },
     ];
     let graph = FileGraph { nodes, edges };
@@ -1707,6 +1716,7 @@ fn config_only_sample_does_not_hide_source_orphans_when_full_graph_present() {
             target: "src/foo.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         }],
     };
     // graph_health sample (truncated to 10 by build_graph_health_input
@@ -2157,6 +2167,7 @@ fn shared_crate_graph(core: &str, core_files: usize, other_files: usize) -> File
             target: format!("crates/{core}/src/curve.rs"),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         })
         .collect();
     let nodes = ids
@@ -2206,6 +2217,7 @@ fn high_fan_in_says_when_shared_crate_files_were_left_out() {
             target: "crates/app/src/a00.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         });
     }
     let b = builder(&profile, &ctx, Some(&graph), None, None, None);
@@ -2318,6 +2330,7 @@ fn high_fan_in_threshold_is_the_actual_cutoff() {
             target: "src/hub.rs".into(),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         });
     }
     for i in 0..7 {
@@ -2326,6 +2339,7 @@ fn high_fan_in_threshold_is_the_actual_cutoff() {
             target: format!("src/leaf_{:02}.rs", i + 1),
             edge_type: "imports".into(),
             detail: None,
+            source_line: None,
         });
     }
     let fan = builder(&profile, &ctx, Some(&graph), None, None, None)
@@ -2636,6 +2650,7 @@ fn high_fan_in_names_the_go_package() {
                 target: "cobra.go".into(),
                 edge_type: "imports".into(),
                 detail: Some("github.com/spf13/cobra".into()),
+                source_line: None,
             });
         }
     }

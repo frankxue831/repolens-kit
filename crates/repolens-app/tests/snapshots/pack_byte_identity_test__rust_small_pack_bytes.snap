@@ -223,19 +223,22 @@ expression: "render_pack_golden(\"rust-small\")"
       "source": "crates/gamma/src/main.rs",
       "target": "crates/alpha/src/greet.rs",
       "type": "imports",
-      "detail": "alpha::greet"
+      "detail": "alpha::greet",
+      "sourceLine": 1
     },
     {
       "source": "crates/gamma/src/main.rs",
       "target": "crates/beta/src/util.rs",
       "type": "imports",
-      "detail": "beta::util::Helper"
+      "detail": "beta::util::Helper",
+      "sourceLine": 2
     },
     {
       "source": "crates/gamma/src/main.rs",
       "target": "crates/alpha/src/greet.rs",
       "type": "calls",
-      "detail": "greet::hello"
+      "detail": "greet::hello",
+      "sourceLine": 5
     }
   ]
 }
