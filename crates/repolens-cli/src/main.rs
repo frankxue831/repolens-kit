@@ -468,7 +468,7 @@ fn refresh_memory_grounding(root: &std::path::Path, pack_dir: &std::path::Path) 
     if guard.graph().nodes.is_empty() {
         return None;
     }
-    let now = time::OffsetDateTime::now_utc();
+    let now = repolens_memory::clock::now();
     let n = repolens_app::grounding::ground_all_memories(guard.graph_mut(), &pack, now);
     guard.graph_mut().updated_at = now;
     if let Err(e) = guard.save() {

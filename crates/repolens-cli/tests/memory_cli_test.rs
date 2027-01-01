@@ -90,6 +90,34 @@ fn save_then_recall_defaults_root_to_cwd_repo() {
 }
 
 #[test]
+fn scan_grounds_memories_at_the_overridden_time() {
+    let d = repo();
+    let root = d.path();
+    ok(
+        root,
+        Some(T0),
+        &[
+            "memory",
+            "save",
+            "--anchor",
+            "src/lib.rs",
+            "library entry point",
+        ],
+    );
+    let tomorrow = "2026-01-02T00:00:00Z";
+    ok(root, Some(tomorrow), &["scan", "--root", "."]);
+    let graph: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(".repolens/memory/memory.json")).unwrap())
+            .unwrap();
+    let note = &graph["nodes"][0];
+    assert_eq!(note["created"], T0);
+    assert_eq!(note["lastGrounding"], "CONFIRMED");
+    assert_eq!(note["lastGroundedAt"], tomorrow);
+    assert_eq!(graph["updatedAt"], tomorrow);
+    assert!(graph["lastDecayRun"].is_null());
+}
+
+#[test]
 fn grounding_confirmed_and_contradicted_against_scan() {
     let d = repo();
     fs::write(d.path().join("src/gone.rs"), "pub fn g() {}\n").unwrap();

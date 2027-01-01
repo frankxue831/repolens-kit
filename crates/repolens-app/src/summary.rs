@@ -3,7 +3,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use time::format_description::well_known::Iso8601;
-use time::OffsetDateTime;
 use tracing::{info, warn};
 
 use repolens_core::model::graph::FileGraph;
@@ -207,10 +206,17 @@ fn load_and_select_memory(
         }
     };
 
-    let now = OffsetDateTime::now_utc();
-    if MemoryDecayEngine::should_run(guard.graph(), now) {
-        let decayed = MemoryDecayEngine::decay(guard.graph(), now);
-        *guard.graph_mut() = decayed;
+    let now = repolens_memory::clock::now();
+    let decay_due = MemoryDecayEngine::should_run(guard.graph(), now);
+    if decay_due {
+        *guard.graph_mut() = MemoryDecayEngine::decay(guard.graph(), now);
+    }
+    // The guard only persists on save(). A simulated summary must skip
+    // both writes, including grounding when decay was not due.
+    if repolens_memory::clock::is_overridden() {
+        return select_memory_insights(guard.graph(), pack, tier);
+    }
+    if decay_due {
         if let Err(e) = guard.save() {
             warn!(error = %e, "SummaryService: failed to save decayed memory graph");
         }
@@ -763,6 +769,7 @@ fn make_delta(name: &str, before: i64, after: i64) -> MetricDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::OffsetDateTime;
 
     #[test]
     fn inline_rust_test_markers_detected() {
@@ -1163,7 +1170,6 @@ mod tests {
         use repolens_core::pack_writer::{PackWriteOptions, PackWriter};
         use repolens_memory::store::MemoryStore;
         use std::fs;
-        use time::OffsetDateTime;
 
         let tmp = tempfile::tempdir().unwrap();
         let repo_root = tmp.path().join("repo");
