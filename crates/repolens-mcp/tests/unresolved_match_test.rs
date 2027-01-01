@@ -332,6 +332,114 @@ fn wasm_pack_out_name_in_ci_applies_to_the_named_crate() {
     assert_eq!(env["evidenceGrade"], "verified", "{env}");
 }
 
+/// Neither Cargo package is named widget. Only the build command can
+/// associate the missing JS module with one of these two Rust files.
+fn assert_widget_owner(path: &str, build_file: &str, owner: Option<&str>) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    crate_with_js_import(
+        root,
+        "[package]\nname = \"base\"\n[workspace]\nmembers = [\"crates/ui\"]\n",
+        "./pkg/widget.js",
+    );
+    write(root, "crates/ui/Cargo.toml", "[package]\nname = \"ui\"\n");
+    write(root, "crates/ui/src/lib.rs", "pub fn render() {}\n");
+    write(root, path, build_file);
+    let pack = scan(root);
+    let server = RepoLensMcpServer::new();
+    let deps = server.call_get_dependencies_envelope(&pack, "www/app.js");
+    assert_eq!(deps["evidenceGrade"], "derived");
+    assert_eq!(deps["data"]["unresolvedImports"]["count"], 1);
+    for file in ["src/lib.rs", "crates/ui/src/lib.rs"] {
+        let callers = server.call_get_callers_envelope(&pack, file);
+        let impact = server.call_get_impact_envelope(&pack, vec![file], None);
+        let expected = Some(file) == owner;
+        assert_eq!(
+            callers["evidenceGrade"],
+            if expected { "derived" } else { "verified" },
+            "{file} {build_file} {callers}"
+        );
+        assert_eq!(impact["evidenceGrade"], "derived", "{impact}");
+        for result in [callers, impact] {
+            let data = &result["data"];
+            assert_eq!(
+                data.get("unresolvedImports").is_some(),
+                expected,
+                "{file} {build_file} {result}"
+            );
+            assert_eq!(
+                notes(data).iter().any(|n| n.contains("./pkg/widget.js")),
+                expected,
+                "{file} {build_file} {result}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wasm_pack_package_script_uses_the_directory_after_cd() {
+    assert_widget_owner(
+        "package.json",
+        r#"{"scripts":{"build":"cd crates/ui && wasm-pack build --out-name widget"}}"#,
+        Some("crates/ui/src/lib.rs"),
+    );
+}
+
+#[test]
+fn wasm_pack_ci_uses_the_steps_working_directory() {
+    for step in [
+        "run: wasm-pack build --out-name widget\n        working-directory: crates/ui",
+        "working-directory: crates/ui\n        run: wasm-pack build --out-name widget",
+    ] {
+        assert_widget_owner(
+            ".github/workflows/ci.yml",
+            &format!("jobs:\n  build:\n    steps:\n      - {step}\n"),
+            Some("crates/ui/src/lib.rs"),
+        );
+    }
+}
+
+#[test]
+fn wasm_pack_unknown_working_directory_never_defaults_to_root() {
+    assert_widget_owner(
+        "package.json",
+        r#"{"scripts":{"build":"cd $CRATE && wasm-pack build --out-name widget"}}"#,
+        None,
+    );
+    assert_widget_owner(
+        ".github/workflows/ci.yml",
+        "defaults:\n  run:\n    working-directory: crates/ui\njobs:\n  build:\n    steps:\n      - working-directory: ${{ matrix.dir }}\n        run: wasm-pack build --out-name widget\n",
+        None,
+    );
+}
+
+#[test]
+fn wasm_pack_ci_resolves_explicit_paths_against_job_defaults() {
+    assert_widget_owner(
+        ".github/workflows/build.yaml",
+        "defaults:\n  run:\n    working-directory: .\njobs:\n  build:\n    defaults:\n      run:\n        working-directory: crates\n    steps:\n      - run: |\n          wasm-pack build ui --target web --out-name=widget\n",
+        Some("crates/ui/src/lib.rs"),
+    );
+}
+
+#[test]
+fn wasm_pack_ci_keeps_each_step_independent() {
+    assert_widget_owner(
+        ".github/workflows/build.yml",
+        "jobs:\n  build:\n    steps:\n      - working-directory: crates/ui\n        run: wasm-pack build --out-name other\n      - run: wasm-pack build --out-name widget\n",
+        Some("src/lib.rs"),
+    );
+}
+
+#[test]
+fn wasm_pack_does_not_assign_builds_in_comments_or_echoes() {
+    assert_widget_owner(
+        ".github/workflows/ci.yml",
+        "jobs:\n  build:\n    steps:\n      - name: wasm-pack build --out-name widget\n        run: |\n          # wasm-pack build --out-name widget\n          echo 'wasm-pack build --out-name widget'\n",
+        None,
+    );
+}
+
 /// #42 L1: trailing TOML comments on `[lib]` and on `name`.
 #[test]
 fn lib_name_is_read_past_trailing_toml_comments() {

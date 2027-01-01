@@ -692,11 +692,7 @@ fn source_packages(graph: &FileGraph, pack_dir: &std::path::Path) -> Vec<SourceP
         }
     }
     if let Some(root) = root {
-        commands.extend(
-            ci_workflow_texts(root)
-                .into_iter()
-                .map(|t| (String::new(), t)),
-        );
+        commands.extend(ci_workflow_commands(root));
     }
     for (cwd, text) in &commands {
         for (crate_dir, out_name) in wasm_pack_out_names(cwd, text) {
@@ -726,9 +722,9 @@ fn package_json_scripts(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The text of every `.github/workflows/*.yml` file. Commands are found by
-/// scanning lines, so `run: |` blocks and one-line `run:` steps both work.
-fn ci_workflow_texts(root: &std::path::Path) -> Vec<String> {
+/// Only run steps can establish an output name. A step starts in its own
+/// working directory, independent of any `cd` in earlier steps.
+fn ci_workflow_commands(root: &std::path::Path) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(root.join(".github/workflows")) else {
         return vec![];
     };
@@ -737,10 +733,39 @@ fn ci_workflow_texts(root: &std::path::Path) -> Vec<String> {
         .filter(|p| p.extension().is_some_and(|e| e == "yml" || e == "yaml"))
         .collect();
     paths.sort();
-    paths
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .collect()
+    let mut commands = Vec::new();
+    for text in paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()) {
+        if !text.contains("wasm-pack") {
+            continue;
+        }
+        let Ok(workflow) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+            continue;
+        };
+        let Some(jobs) = workflow["jobs"].as_mapping() else {
+            continue;
+        };
+        for job in jobs.values() {
+            let Some(steps) = job["steps"].as_sequence() else {
+                continue;
+            };
+            for step in steps {
+                let Some(run) = step["run"].as_str().filter(|s| s.contains("wasm-pack")) else {
+                    continue;
+                };
+                let dir = step
+                    .get("working-directory")
+                    .or_else(|| job["defaults"]["run"].get("working-directory"))
+                    .or_else(|| workflow["defaults"]["run"].get("working-directory"));
+                // An explicit but unknown value must not fall back to a
+                // parent default or silently select the root crate.
+                let literal = dir.map_or(Some("."), serde_yaml::Value::as_str);
+                if let Some(cwd) = literal.and_then(|path| join_rel("", path)) {
+                    commands.push((cwd, run.to_string()));
+                }
+            }
+        }
+    }
+    commands
 }
 
 /// `wasm-pack build` flags that take a value (the rest are switches).
@@ -757,63 +782,124 @@ const WASM_PACK_VALUE_FLAGS: &[&str] = &[
     "--profile",
 ];
 
-/// (crate dir, out name) for each `wasm-pack build ... --out-name X` in
-/// `text`, run from `cwd`. The crate dir is the first plain argument
-/// (default `.`), joined to `cwd` and normalized, `""` for the repo root.
+/// Track literal `cd` commands within one script or CI step. Never execute
+/// the script or guess the directory after unsupported control flow.
 fn wasm_pack_out_names(cwd: &str, text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for line in text.lines() {
-        let mut rest = line;
-        while let Some(at) = rest.find("wasm-pack") {
-            rest = &rest[at + "wasm-pack".len()..];
-            let mut tokens = rest
-                .split_whitespace()
-                .map(|t| t.trim_matches(|c| c == '"' || c == '\''))
-                .take_while(|t| !matches!(*t, "&&" | "||" | ";" | "|" | "--"));
-            if tokens.next() != Some("build") {
-                continue;
+    if !text.contains("wasm-pack") {
+        return out;
+    }
+    let mut cwd = cwd.to_string();
+    let script = text.replace("\\\n", " ");
+    for command in script
+        .lines()
+        .map(strip_unquoted_comment)
+        .flat_map(|s| s.split("&&"))
+    {
+        if command.contains(['|', '&', ';', '(', ')', '`', '<', '>']) {
+            break;
+        }
+        let Ok(words) = shell_words::split(command) else {
+            break;
+        };
+        // Skip environment assignments, without expanding their values.
+        let words: Vec<_> = words
+            .iter()
+            .map(String::as_str)
+            .skip_while(|word| {
+                word.split_once('=').is_some_and(|(key, _)| {
+                    !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+            })
+            .collect();
+        let command = words.strip_prefix(&["command"]).unwrap_or(&words);
+        match command {
+            ["cd", dir] | ["cd", "--", dir] => {
+                let Some(next) = join_rel(&cwd, dir) else {
+                    break;
+                };
+                cwd = next;
             }
-            let (mut path, mut name) = (None, None);
-            while let Some(t) = tokens.next() {
-                if let Some(v) = t.strip_prefix("--out-name=") {
-                    name = Some(v.to_string());
-                } else if t == "--out-name" {
-                    name = tokens.next().map(String::from);
-                } else if WASM_PACK_VALUE_FLAGS.contains(&t) {
-                    tokens.next();
-                } else if t.starts_with('-') {
-                } else if path.is_none() {
-                    path = Some(t.to_string());
+            ["wasm-pack", "build", args @ ..] | ["npx", "wasm-pack", "build", args @ ..] => {
+                if let Some(output) = wasm_pack_build(&cwd, args) {
+                    out.push(output);
                 }
             }
-            if let Some(name) = name.filter(|n| !n.is_empty()) {
-                out.push((join_rel(cwd, path.as_deref().unwrap_or(".")), name));
-            }
+            ["eval" | "source" | "." | "if" | "for" | "while" | "case", ..] => break,
+            _ if command.iter().any(|word| is_directory_command(word)) => break,
+            _ => {}
         }
     }
     out
 }
 
-/// `cwd` joined with a relative `path`, normalized; `""` is the repo root.
-fn join_rel(cwd: &str, path: &str) -> String {
+/// Stop at unsupported directory changes, including PowerShell aliases.
+fn is_directory_command(word: &str) -> bool {
+    [
+        "cd",
+        "chdir",
+        "sl",
+        "pushd",
+        "popd",
+        "Set-Location",
+        "Push-Location",
+        "Pop-Location",
+    ]
+    .iter()
+    .any(|cmd| word.eq_ignore_ascii_case(cmd))
+}
+
+fn wasm_pack_build(cwd: &str, args: &[&str]) -> Option<(String, String)> {
+    let mut tokens = args.iter().copied().take_while(|t| *t != "--");
+    let (mut path, mut name) = (None, None);
+    while let Some(t) = tokens.next() {
+        if let Some(v) = t.strip_prefix("--out-name=") {
+            name = Some(v);
+        } else if t == "--out-name" {
+            name = Some(tokens.next()?);
+        } else if WASM_PACK_VALUE_FLAGS.contains(&t) {
+            tokens.next()?;
+        } else if !t.starts_with('-') {
+            if path.is_some() {
+                return None;
+            }
+            path = Some(t);
+        }
+    }
+    let name = name.filter(|n| !n.is_empty() && !n.contains(['$', '/', '\\', '{', '}']))?;
+    Some((join_rel(cwd, path.unwrap_or("."))?, name.to_string()))
+}
+
+/// Resolve only literal repository-relative paths. Escaping the root or
+/// expanding a shell variable could name a different crate.
+fn join_rel(cwd: &str, path: &str) -> Option<String> {
+    if path.is_empty()
+        || path == "-"
+        || path.starts_with('/')
+        || !path
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._- ".contains(c))
+    {
+        return None;
+    }
     let mut parts: Vec<&str> = cwd.split('/').filter(|p| !p.is_empty()).collect();
     for p in path.split('/') {
         match p {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                parts.pop()?;
             }
             p => parts.push(p),
         }
     }
-    parts.join("/")
+    Some(parts.join("/"))
 }
 
 /// A string `key` in a TOML `section`, read line by line.
 fn toml_value(text: &str, section: &str, key: &str) -> Option<String> {
     let mut inside = false;
     for line in text.lines() {
-        let t = strip_toml_comment(line).trim();
+        let t = strip_unquoted_comment(line).trim();
         if t.starts_with('[') {
             inside = t == section;
             continue;
@@ -833,7 +919,7 @@ fn toml_value(text: &str, section: &str, key: &str) -> Option<String> {
 
 /// `line` without a trailing `# comment`; a `#` inside a quoted string
 /// stays (#42 L1: `name = "baz" # c` and `[lib] # c`).
-fn strip_toml_comment(line: &str) -> &str {
+fn strip_unquoted_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
     let mut escaped = false;
     for (i, c) in line.char_indices() {
@@ -1463,6 +1549,55 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wasm_pack_keeps_explicit_and_changed_directories_after_prefixes() {
+        let build = "wasm-pack build --out-name widget";
+        for script in [
+            format!("RUSTFLAGS='-D warnings' {build} crates/ui"),
+            format!("X=y cd crates/ui && {build}"),
+            format!("command cd crates/ui && {build}"),
+        ] {
+            assert_eq!(
+                wasm_pack_out_names("", &script),
+                [("crates/ui".to_string(), "widget".to_string())],
+                "{script}"
+            );
+        }
+        for script in [
+            format!("X=y cd $DIR && {build}"),
+            format!("command cd $DIR && {build}"),
+        ] {
+            assert!(wasm_pack_out_names("", &script).is_empty(), "{script}");
+        }
+    }
+
+    #[test]
+    fn wasm_pack_tracks_static_directory_changes_only() {
+        let build = "wasm-pack build --out-name widget";
+        let outputs = |script: &str| wasm_pack_out_names("www", script);
+        assert_eq!(
+            outputs(&format!("cd '../crates'&&cd ui\nnpx {build} ../other")),
+            [("crates/other".to_string(), "widget".to_string())],
+        );
+        for prefix in [
+            "cd $DIR &&",
+            "cd ../.. &&",
+            "cd /tmp &&",
+            "cd - &&",
+            "cd ../crates/ui ||",
+            "pushd ../crates/ui &&",
+            "Set-Location ../crates/ui\n",
+            "push-location ../crates/ui\n",
+            "POP-LOCATION\n",
+            "SL ../crates/ui\n",
+            "chdir ../crates/ui\n",
+            "CD ../crates/ui\n",
+            "PopD\n",
+        ] {
+            assert!(outputs(&format!("{prefix} {build}")).is_empty(), "{prefix}");
+        }
+    }
+
     fn not_stored(total: usize, stored: usize, matched: usize) -> UnresolvedImports {
         use repolens_core::model::graph::UnresolvedImport;
         UnresolvedImports {
@@ -1538,7 +1673,7 @@ mod tests {
             Some("a#b")
         );
         assert_eq!(
-            strip_toml_comment(r##"x = "q\"#" # c"##),
+            strip_unquoted_comment(r##"x = "q\"#" # c"##),
             r##"x = "q\"#" "##
         );
     }
