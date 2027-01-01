@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use unicode_width::UnicodeWidthStr;
 
 fn repolens_bin() -> &'static str {
     env!("CARGO_BIN_EXE_repolens")
@@ -38,7 +39,7 @@ fn write_session_json(root: &Path, pack_id: &str) {
     .unwrap();
 }
 
-fn write_memory_json(root: &Path) {
+fn write_memory_json(root: &Path, kind: &str, content: &str) {
     let memory_dir = root.join(".repolens/memory");
     fs::create_dir_all(&memory_dir).unwrap();
     fs::write(
@@ -50,8 +51,8 @@ fn write_memory_json(root: &Path) {
   "nodes": [
     {{
       "id": "n1",
-      "content": "Use explicit output wording for memory surfaces.",
-      "type": "PATTERN",
+      "content": {},
+      "type": "{kind}",
       "importance": 0.5,
       "created": "2026-01-01T00:00:00Z",
       "lastAccessed": "2026-01-01T00:00:00Z",
@@ -68,7 +69,8 @@ fn write_memory_json(root: &Path) {
   "lastDecayRun": null,
   "updatedAt": "2026-01-01T00:00:00Z"
 }}"#,
-            root.display()
+            root.display(),
+            serde_json::to_string(content).unwrap()
         ),
     )
     .unwrap();
@@ -81,7 +83,7 @@ fn state_reports_all_three_surfaces() {
     fs::create_dir_all(storage.join("pack-20260101-000000")).unwrap();
     fs::write(storage.join("pack-20260101-000000/manifest.json"), "{}").unwrap();
     write_session_json(dir.path(), "pack-20260101-000000");
-    write_memory_json(dir.path());
+    write_memory_json(dir.path(), "PATTERN", "Use explicit output wording.");
     fs::write(
         storage.join("session-memory.md"),
         "## Session\n\nReal handoff.\n",
@@ -142,6 +144,59 @@ fn state_reports_all_three_surfaces() {
     assert!(
         stdout.contains("not typed memory"),
         "handoff caveat missing: {stdout}"
+    );
+}
+
+#[test]
+fn state_fits_newest_preview_between_type_and_importance() {
+    let dir = tempfile::tempdir().unwrap();
+    // PATTERN leaves 42 columns, CODE_ANCHOR leaves 38. Both the note's
+    // own ellipses and the truncation marker can take two columns each.
+    for (kind, content, preview) in [
+        ("PATTERN", "a".repeat(42), "a".repeat(42)),
+        ("PATTERN", "a".repeat(43), format!("{}…", "a".repeat(40))),
+        ("CODE_ANCHOR", "界".repeat(19), "界".repeat(19)),
+        (
+            "CODE_ANCHOR",
+            "界".repeat(20),
+            format!("{}…", "界".repeat(18)),
+        ),
+        ("PATTERN", "…".repeat(22), "…".repeat(21)),
+        ("PATTERN", "a\tb\nc\rd".into(), "a b c d".into()),
+    ] {
+        write_memory_json(dir.path(), kind, &content);
+        let out = run_state(dir.path());
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let line = stdout
+            .lines()
+            .find(|l| l.starts_with("  Newest: "))
+            .unwrap();
+        assert!(line.width() + line.matches('…').count() <= 80, "{line}");
+        assert_eq!(
+            line,
+            format!("  Newest: {kind} \"{preview}\" (importance 0.50)")
+        );
+    }
+}
+
+#[test]
+fn state_wraps_memory_writers_with_a_hanging_indent() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".repolens")).unwrap();
+    let out = run_state(dir.path());
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.lines();
+    let first = lines
+        .find(|l| l.starts_with("  Written by: repolens memory"))
+        .unwrap();
+    let next = lines.next().unwrap();
+    assert!(first.len() <= 80 && next.len() <= 80, "{stdout}");
+    assert!(next.starts_with("    "), "{stdout}");
+    assert_eq!(
+        format!("{first} {}", next.trim_start()),
+        "  Written by: repolens memory save/recall, MCP memorize_insight / recall_longterm / forget_insight"
     );
 }
 

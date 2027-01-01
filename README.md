@@ -125,9 +125,10 @@ Typed memory graph
   Types:
     CONVENTION: 1
     DECISION: 1
-  Newest: CONVENTION "ripgrep CLI entry point is crates/core/main.rs and flag pars…" (importance 0.80)
+  Newest: CONVENTION "ripgrep CLI entry point is crates/cor…" (importance 0.80)
   Last updated: 2026-10-25 13:29:24 +08:00 (2026-10-25 05:29:24 UTC)
-  Written by: repolens memory save/recall, MCP memorize_insight / recall_longterm / forget_insight
+  Written by: repolens memory save/recall,
+              MCP memorize_insight / recall_longterm / forget_insight
   Note: repolens remember does not write this file.
 
 Session handoff markdown
