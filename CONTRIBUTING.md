@@ -18,8 +18,8 @@ CI runs the same gate, so run it locally first:
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
 
 Snapshot tests use [insta](https://insta.rs). If you change output on purpose, review the snapshots with `cargo insta review` and commit the updated `.snap` files.

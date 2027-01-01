@@ -83,7 +83,7 @@ CI runs on GitHub-hosted runners only. Pull requests run `Build & Test (ubuntu-l
 
 ## Formatting & Linting
 
-No `rustfmt.toml` or `clippy.toml` — uses Rust defaults. VS Code setting `rust-analyzer.check.command` is set to `clippy`. CI enforces `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
+No `rustfmt.toml` or `clippy.toml` — uses Rust defaults. VS Code setting `rust-analyzer.check.command` is set to `clippy`. CI enforces `cargo fmt --all -- --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
 
 rustfmt collapses short `fn` signatures to one line when they fit the width budget — always run `cargo fmt --all` before committing, even if the code looks tidy.
 

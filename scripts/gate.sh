@@ -2,7 +2,7 @@
 # gate.sh — the pre-push gate: format, lint (deny warnings), test.
 #
 # Mirrors the canonical gate documented in CLAUDE.md and enforced in CI:
-#   cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+#   cargo fmt --all && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace
 #
 # Note: this APPLIES formatting (`cargo fmt --all`, not `--check`) — the same as
 # the CLAUDE.md pre-push line. If it reformats anything, re-stage those files
@@ -19,10 +19,10 @@ cd "$ROOT"
 echo "==> [1/3] cargo fmt --all"
 cargo fmt --all
 
-echo "==> [2/3] cargo clippy --workspace --all-targets -- -D warnings"
-cargo clippy --workspace --all-targets -- -D warnings
+echo "==> [2/3] cargo clippy --locked --workspace --all-targets -- -D warnings"
+cargo clippy --locked --workspace --all-targets -- -D warnings
 
-echo "==> [3/3] cargo test --workspace"
-cargo test --workspace
+echo "==> [3/3] cargo test --locked --workspace"
+cargo test --locked --workspace
 
 echo "✓ gate passed (fmt + clippy + test)"
