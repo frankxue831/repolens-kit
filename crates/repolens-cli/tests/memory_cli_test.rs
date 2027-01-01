@@ -562,6 +562,22 @@ fn state_last_updated_shows_local_offset_and_utc() {
     assert!(!utc.contains("+00:00:00"), "{utc}");
 }
 
+#[cfg(unix)]
+#[test]
+fn state_uses_offset_at_the_saved_instant_across_dst() {
+    let d = repo();
+    // The repeated 01:30 has different offsets on either side of the fall-back.
+    let zone = "EST5EDT,M3.2.0/2,M11.1.0/2";
+    for (at, expected) in [
+        ("2026-11-01T05:30:00Z", "2026-11-01 01:30:00 -04:00"),
+        ("2026-11-01T06:30:00Z", "2026-11-01 01:30:00 -05:00"),
+    ] {
+        ok(d.path(), Some(at), &["memory", "save", at]);
+        let state = state_with_tz(d.path(), zone);
+        assert!(state.contains(expected), "{state}");
+    }
+}
+
 #[test]
 fn duplicate_and_bad_input() {
     let d = repo();
