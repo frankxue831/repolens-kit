@@ -2,8 +2,8 @@
 Template: repo-overview.md
 Lives at:  .repolens/repo-overview.md (after `repolens init`)
 Purpose:   Human + agent-readable summary of what this repo IS.
-Generated: Today, by composing MCP `get_summary` (tier `standard`) + `get_conventions`.
-           Future: by `repolens brief --task ...` and/or a dedicated `repolens overview`.
+Generated: `repolens init` drafts an overview from local repository data.
+           Use `repolens init --no-draft` for a blank template in a new workspace.
 Owner:     Generated. Edit only the "Notes from humans" section.
 -->
 
@@ -61,4 +61,4 @@ _Free-form. Things humans want every agent to know that don't fit elsewhere. Edi
 
 ---
 
-_Auto-regenerate this file with `repolens overview` (planned v0.1) or by re-running `get_summary` + `get_conventions` and pasting the output above._
+_To refresh the overview manually, review MCP `get_summary` and `get_conventions` and update the relevant sections above._
