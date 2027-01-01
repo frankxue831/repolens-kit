@@ -7,6 +7,7 @@ use repolens_core::bootstrap::{
 };
 use repolens_core::model::bootstrap::BootstrapCommandSpec;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 fn bootstrap_config_path() -> PathBuf {
@@ -125,8 +126,8 @@ skills:
 
 #[test]
 fn loads_array_command_contract_and_hashes_bytes() {
-    let snapshot =
-        load_bootstrap_contract_snapshot(bootstrap_config_path()).expect("snapshot should load");
+    let path = bootstrap_config_path();
+    let snapshot = load_bootstrap_contract_snapshot(&path).expect("snapshot should load");
 
     assert_eq!(snapshot.raw.version, "0.1");
     assert_eq!(snapshot.frozen.version, "0.1");
@@ -143,7 +144,9 @@ fn loads_array_command_contract_and_hashes_bytes() {
             "warnings",
         ]
     );
-    assert_eq!(snapshot.hash_sha256.len(), 64);
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(snapshot.hash_sha256, hex::encode(Sha256::digest(bytes)));
+    assert_eq!(snapshot.raw, load_bootstrap_config(path).unwrap());
 
     let json: Value =
         serde_json::to_value(&snapshot.frozen).expect("frozen contract should serialize");

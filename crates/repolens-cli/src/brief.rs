@@ -289,12 +289,9 @@ fn load_task_match(repo_root: &Path, task: Option<&str>) -> TaskMatch {
 /// Local UTC offset (seconds) in effect at `at`, via the system time zone.
 /// Falls back to 0 (UTC) when the local zone cannot be determined.
 pub(crate) fn local_utc_offset_secs(at: time::OffsetDateTime) -> i32 {
-    use chrono::{Local, Offset, TimeZone};
-    Local
-        .timestamp_opt(at.unix_timestamp(), 0)
-        .single()
-        .map(|dt| dt.offset().fix().local_minus_utc())
-        .unwrap_or(0)
+    time::UtcOffset::local_offset_at(at)
+        .unwrap_or(time::UtcOffset::UTC)
+        .whole_seconds()
 }
 
 /// Render a session timestamp as local time with an explicit offset, followed

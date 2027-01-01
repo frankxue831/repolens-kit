@@ -19,7 +19,7 @@ hex = { workspace = true }
 tracing = { workspace = true }
 gix = { workspace = true }
 anyhow = { workspace = true }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }
 shell-words = { workspace = true }
 unicode-width = { workspace = true }
 

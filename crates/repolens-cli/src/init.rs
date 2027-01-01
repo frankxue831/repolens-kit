@@ -11,6 +11,7 @@ use repolens_core::atomic_write::write_atomic;
 use repolens_core::storage::RepoStoragePaths;
 use std::fs;
 use std::path::{Path, PathBuf};
+use time::OffsetDateTime;
 
 use crate::resolve_root_from;
 
@@ -84,7 +85,8 @@ pub fn run_init(args: InitArgs) -> Result<()> {
 
     // --force: copy every edited workspace file aside before rewriting.
     let backup = if args.force {
-        backup_edited(&storage_dir, &chrono::Local::now())?
+        let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+        backup_edited(&storage_dir, now)?
     } else {
         None
     };
@@ -146,10 +148,7 @@ fn is_edited(
 /// Copy edited workspace files to `.repolens/backup/<YYYYMMDD-HHMMSS>/`
 /// (suffix `-2`, `-3`, ... if that folder already exists). Returns `None`
 /// when nothing was edited.
-fn backup_edited(
-    storage_dir: &Path,
-    now: &chrono::DateTime<chrono::Local>,
-) -> Result<Option<Backup>> {
+fn backup_edited(storage_dir: &Path, now: OffsetDateTime) -> Result<Option<Backup>> {
     let ledger = crate::autodraft::load_ledger(storage_dir);
     let edited: Vec<String> = TEMPLATES
         .iter()
@@ -159,7 +158,9 @@ fn backup_edited(
     if edited.is_empty() {
         return Ok(None);
     }
-    let stamp = now.format("%Y%m%d-%H%M%S").to_string();
+    let stamp = now.format(time::macros::format_description!(
+        "[year][month][day]-[hour][minute][second]"
+    ))?;
     let base = storage_dir.join("backup");
     let mut name = stamp.clone();
     let mut n = 2;
@@ -992,13 +993,13 @@ mod tests {
     fn backup_folder_gets_suffix_on_collision() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("session-memory.md"), "mine\n").unwrap();
-        let now = chrono::Local::now();
-        let a = backup_edited(dir.path(), &now).unwrap().unwrap();
-        let b = backup_edited(dir.path(), &now).unwrap().unwrap();
-        let c = backup_edited(dir.path(), &now).unwrap().unwrap();
-        assert_ne!(a.dir, b.dir);
-        assert!(b.dir.ends_with("-2/"), "{}", b.dir);
-        assert!(c.dir.ends_with("-3/"), "{}", c.dir);
+        let now = time::macros::datetime!(2026-01-02 00:03:04 +05:30);
+        let a = backup_edited(dir.path(), now).unwrap().unwrap();
+        let b = backup_edited(dir.path(), now).unwrap().unwrap();
+        let c = backup_edited(dir.path(), now).unwrap().unwrap();
+        assert_eq!(a.dir, ".repolens/backup/20260102-000304/");
+        assert_eq!(b.dir, ".repolens/backup/20260102-000304-2/");
+        assert_eq!(c.dir, ".repolens/backup/20260102-000304-3/");
         assert_eq!(a.files, vec!["session-memory.md".to_string()]);
     }
 
@@ -1007,7 +1008,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         scaffold_templates(dir.path(), false).unwrap();
         assert_eq!(
-            backup_edited(dir.path(), &chrono::Local::now()).unwrap(),
+            backup_edited(dir.path(), OffsetDateTime::now_utc()).unwrap(),
             None
         );
         assert!(!dir.path().join("backup").exists());
