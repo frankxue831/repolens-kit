@@ -414,6 +414,23 @@ fn wasm_pack_unknown_working_directory_never_defaults_to_root() {
 }
 
 #[test]
+fn wasm_pack_ci_explicit_null_directory_does_not_inherit_a_default() {
+    assert_widget_owner(
+        ".github/workflows/ci.yml",
+        r#"defaults:
+  run:
+    working-directory: crates/ui
+jobs:
+  build:
+    steps:
+      - working-directory: null
+        run: wasm-pack build --out-name widget
+"#,
+        None,
+    );
+}
+
+#[test]
 fn wasm_pack_ci_resolves_explicit_paths_against_job_defaults() {
     assert_widget_owner(
         ".github/workflows/build.yaml",
