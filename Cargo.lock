@@ -2890,6 +2890,7 @@ name = "repolens-wiki"
 version = "0.2.2"
 dependencies = [
  "anyhow",
+ "fs4 0.8.4",
  "repolens-core",
  "rust_decimal",
  "serde",

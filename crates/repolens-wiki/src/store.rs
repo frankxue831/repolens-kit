@@ -60,7 +60,7 @@ impl WikiStore {
     }
 
     /// Rebuilding the search cache must not turn a parse error into an empty index.
-    pub fn load_index_for_rebuild(repo_root: &Path) -> Result<WikiIndex> {
+    pub(crate) fn load_index_for_rebuild(repo_root: &Path) -> Result<WikiIndex> {
         let path = index_file(repo_root);
         debug!(path = %path.display(), "Loading wiki index");
 

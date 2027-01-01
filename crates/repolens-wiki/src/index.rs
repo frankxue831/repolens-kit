@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
+use fs4::FileExt;
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::{
@@ -177,7 +178,47 @@ pub struct WikiSearchIndex {
 impl WikiSearchIndex {
     /// Use a separate cache because older RepoLens releases cannot read format 7.
     pub fn open(repo_root: &Path) -> Result<Self> {
+        Ok(Self::open_or_build(repo_root)?.0)
+    }
+
+    /// Reindex each article once, including when the cache is missing or unreadable.
+    pub fn rebuild_on_disk(repo_root: &Path) -> Result<usize> {
+        let (index, rebuilt_count) = Self::open_or_build(repo_root)?;
+        if let Some(count) = rebuilt_count {
+            return Ok(count);
+        }
+        let wiki = WikiStore::load_index_for_rebuild(repo_root)?;
+        index.rebuild(&wiki, repo_root)?;
+        Ok(wiki.articles.len())
+    }
+
+    /// Return the article count only when this call built the cache.
+    fn open_or_build(repo_root: &Path) -> Result<(Self, Option<usize>)> {
         let dir = tantivy_dir(repo_root)?;
+        if dir.is_dir() && !dir.is_symlink() {
+            if let Ok(index) = Self::open_existing(&dir) {
+                return Ok((index, None));
+            }
+        }
+
+        // Serialize creation and repair only. Another opener may have published a
+        // valid cache while we waited, so check it again under the sibling lock.
+        let parent = dir.parent().context("Missing wiki search cache parent")?;
+        fs::create_dir_all(parent)?;
+        let lock_path = parent.join(".tantivy-v7.lock");
+        ensure!(
+            !lock_path.is_symlink(),
+            "Unexpected wiki cache lock symlink"
+        );
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        lock.lock_exclusive()
+            .context("Failed to lock wiki cache creation")?;
+
         let exists = dir.try_exists()?;
         if exists {
             ensure!(
@@ -185,15 +226,13 @@ impl WikiSearchIndex {
                 "Expected a wiki search cache directory"
             );
             match Self::open_existing(&dir) {
-                Ok(index) => return Ok(index),
+                Ok(index) => return Ok((index, None)),
                 Err(e) => warn!(error = %e, "Rebuilding unreadable wiki search cache"),
             }
         }
 
         // Publish only a complete index. A failed rebuild must be retried on next open.
         let wiki = WikiStore::load_index_for_rebuild(repo_root)?;
-        let parent = dir.parent().context("Missing wiki search cache parent")?;
-        fs::create_dir_all(parent)?;
         let staging = tempfile::Builder::new()
             .prefix(".tantivy-build-")
             .tempdir_in(parent)?;
@@ -215,7 +254,7 @@ impl WikiSearchIndex {
         fs::rename(staging.path(), &dir).context("Failed to publish wiki search cache")?;
         // The former staging path is free for reuse and no longer ours to clean up.
         let _ = staging.keep();
-        Self::open_existing(&dir)
+        Ok((Self::open_existing(&dir)?, Some(wiki.articles.len())))
     }
 
     fn open_existing(dir: &Path) -> Result<Self> {
@@ -745,6 +784,59 @@ mod tests {
                 .as_deref()
                 == Some(b"unrelated")
         }));
+    }
+
+    #[test]
+    fn explicit_rebuild_commits_once_on_first_use_and_refreshes_existing_cache() {
+        let control = tempdir().unwrap();
+        write_wiki(control.path());
+        let one_build = WikiSearchIndex::open(control.path()).unwrap();
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let wiki = write_wiki(root);
+        assert_eq!(WikiSearchIndex::rebuild_on_disk(root).unwrap(), 1);
+        let index = WikiSearchIndex::open(root).unwrap();
+        // A second delete/add commit would advance the operation stamp.
+        assert_eq!(
+            index.index.load_metas().unwrap().opstamp,
+            one_build.index.load_metas().unwrap().opstamp
+        );
+
+        WikiStore::write_article(root, &wiki.articles[0], "replacement").unwrap();
+        assert_eq!(WikiSearchIndex::rebuild_on_disk(root).unwrap(), 1);
+        let refreshed = WikiSearchIndex::open(root).unwrap();
+        assert_eq!(refreshed.search("replacement", false, 10).unwrap().len(), 1);
+        assert!(refreshed.search("tokens", false, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn concurrent_openers_share_one_new_or_repaired_cache() {
+        for repair in [false, true] {
+            let dir = tempdir().unwrap();
+            let root = dir.path();
+            write_wiki(root);
+            let cache = tantivy_dir(root).unwrap();
+            if repair {
+                fs::create_dir(&cache).unwrap();
+                fs::write(cache.join("meta.json"), "broken").unwrap();
+            }
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        let index = WikiSearchIndex::open(root).unwrap();
+                        assert_eq!(index.search("tokens", false, 10).unwrap().len(), 1);
+                    });
+                }
+            });
+            let backups = fs::read_dir(cache.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| name.to_string_lossy().starts_with(".tantivy-unreadable-"))
+                .count();
+            assert_eq!(backups, usize::from(repair));
+        }
     }
 
     #[test]
