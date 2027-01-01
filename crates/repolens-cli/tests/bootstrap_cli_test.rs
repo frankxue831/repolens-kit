@@ -60,9 +60,141 @@ fn repolens_bin() -> &'static str {
     env!("CARGO_BIN_EXE_repolens")
 }
 
-fn error_envelope(output: &std::process::Output) -> Value {
-    assert!(!output.status.success());
-    serde_json::from_slice(&output.stderr).unwrap()
+fn assert_json_error(output: &std::process::Output, expected: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value.as_object().unwrap().len(), 1);
+    assert!(
+        value["error"].as_str().unwrap().contains(expected),
+        "{value}"
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod terminal {
+    use super::*;
+    use rustix::fs::{fcntl_setfl, open, Mode, OFlags};
+    use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
+    use std::fs::File;
+    use std::io::Read;
+    use std::process::Output;
+
+    fn pty() -> (File, File) {
+        let reader = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&reader).unwrap();
+        unlockpt(&reader).unwrap();
+        let path = ptsname(&reader, Vec::new()).unwrap();
+        let flags = OFlags::WRONLY | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let writer = open(path, flags, Mode::empty()).unwrap();
+        (reader.into(), writer.into())
+    }
+
+    fn tty_stderr(args: &[&str], ci: bool) -> Output {
+        let (mut reader, writer) = pty();
+        let mut cmd = Command::new(repolens_bin());
+        cmd.arg("bootstrap")
+            .args(args)
+            .env_remove("CI")
+            .env("NO_COLOR", "1");
+        if ci {
+            cmd.env("CI", "true");
+        }
+        let mut out = cmd.stderr(writer).output().unwrap();
+        // macOS discards buffered output when the last writer closes.
+        // Keep cmd alive and drain the PTY after the child exits.
+        fcntl_setfl(&reader, OFlags::NONBLOCK).unwrap();
+        if let Err(e) = reader.read_to_end(&mut out.stderr) {
+            assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        out
+    }
+
+    #[test]
+    fn parse_errors_keep_usage_on_separate_lines_with_piped_stdout() {
+        let out = tty_stderr(&["finish"], false);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert!(text.lines().any(|s| s.trim() == "--root <ROOT>"), "{text}");
+        assert!(
+            text.lines()
+                .any(|s| s.starts_with("Usage: repolens bootstrap finish")),
+            "{text}"
+        );
+        assert!(!text.contains("\\n"), "{text}");
+    }
+
+    #[test]
+    fn long_usage_and_runtime_paths_fit_the_terminal() {
+        let path = format!("missing/{}tail", "文…".repeat(30));
+        for args in [&["start"][..], &["finish", "--root", &path]] {
+            let out = tty_stderr(args, false);
+            assert_eq!(out.status.code(), Some(1));
+            let text = String::from_utf8(out.stderr).unwrap();
+            for line in text.lines() {
+                let width = unicode_width::UnicodeWidthStr::width(line) + line.matches('…').count();
+                assert!(width <= 80, "{width} columns: {line}");
+            }
+            if args[0] == "start" {
+                assert!(text.contains("Usage: repolens bootstrap start"));
+                assert!(text.contains("--intended-path <INTENDED_PATHS>"));
+            } else {
+                assert!(
+                    text.lines()
+                        .map(str::trim_start)
+                        .collect::<String>()
+                        .contains(&path),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_errors_show_the_cause_without_terminal_controls() {
+        let out = tty_stderr(&["abort", "--root", "/missing/\x1b[2Jbad\rpath"], false);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let text = String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n");
+        assert!(
+            text.lines()
+                .skip(1)
+                .any(|s| s.contains("Cannot resolve --root")),
+            "{text}"
+        );
+        assert!(!text.contains(['\x1b', '\r']), "{text}");
+    }
+
+    #[test]
+    fn ci_keeps_json_even_with_a_terminal_on_stderr() {
+        let parse = tty_stderr(&["finish"], true);
+        assert_json_error(&parse, "\n  --root");
+        let runtime = tty_stderr(&["abort", "--root", "/missing/\x1b[2Jbad\rpath"], true);
+        assert_json_error(&runtime, "\x1b[2Jbad\rpath");
+    }
+
+    #[test]
+    fn a_terminal_on_stdout_alone_keeps_json_on_stderr() {
+        let (_reader, writer) = pty();
+        let out = Command::new(repolens_bin())
+            .args(["bootstrap", "start"])
+            .env_remove("CI")
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert_json_error(&out, "--root");
+    }
+
+    #[test]
+    fn help_stays_on_stdout() {
+        let out = tty_stderr(&["finish", "--help"], false);
+        assert!(out.status.success());
+        assert!(out.stderr.is_empty());
+        assert!(String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("Usage: repolens bootstrap finish"));
+    }
 }
 
 #[test]
@@ -108,11 +240,7 @@ fn bootstrap_start_failure_emits_json() {
         .output()
         .unwrap();
 
-    let value = error_envelope(&output);
-    assert!(value["error"]
-        .as_str()
-        .unwrap()
-        .contains("Cannot resolve --root"));
+    assert_json_error(&output, "Cannot resolve --root");
 }
 
 #[test]
@@ -122,11 +250,7 @@ fn bootstrap_start_parse_failure_emits_json() {
         .output()
         .unwrap();
 
-    let value = error_envelope(&output);
-    assert!(value["error"]
-        .as_str()
-        .unwrap()
-        .contains("required arguments"));
+    assert_json_error(&output, "required arguments");
 }
 
 #[test]
@@ -203,8 +327,7 @@ fn bootstrap_finish_requires_current_when_run_is_omitted() {
         .output()
         .unwrap();
 
-    let value = error_envelope(&finish);
-    assert!(value["error"].as_str().unwrap().contains("CURRENT"));
+    assert_json_error(&finish, "CURRENT");
 }
 
 #[test]
@@ -243,6 +366,5 @@ fn bootstrap_abort_requires_current_when_run_is_omitted() {
         .output()
         .unwrap();
 
-    let value = error_envelope(&abort);
-    assert!(value["error"].as_str().unwrap().contains("CURRENT"));
+    assert_json_error(&abort, "CURRENT");
 }

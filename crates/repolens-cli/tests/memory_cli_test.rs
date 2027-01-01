@@ -319,6 +319,79 @@ fn save_with_clock_override_stamps_last_updated() {
 }
 
 #[test]
+fn save_wraps_paths_losslessly_and_keeps_warning_text_beside_its_label() {
+    let d = repo();
+    // 70 columns fit after "  Anchor: " but not after "  Warning: ".
+    let exact = format!("src/{}文.rs", "a".repeat(61));
+    let long = format!("src/{}  {}.rs", "b".repeat(66), "文…".repeat(30));
+    let emoji = format!("src/{}♥️.rs", "c".repeat(65));
+    let out = ok(
+        d.path(),
+        Some(T0),
+        &[
+            "memory", "save", "--anchor", &exact, "--anchor", &long, "--anchor", &emoji, "paths",
+        ],
+    );
+    assert!(out.contains(&format!("  Anchor: {exact}\n")), "{out}");
+    assert!(out.contains("♥️.rs"), "{out}");
+    assert_fits_80_columns(&out);
+    let mut lines = out.lines().skip(1).peekable();
+    for path in [&exact, &long, &emoji] {
+        for label in ["  Anchor: ", "  Warning: "] {
+            let first = lines
+                .next()
+                .and_then(|line| line.strip_prefix(label))
+                .unwrap_or_else(|| panic!("expected {label:?} in {out}"));
+            assert!(!first.is_empty(), "{out}");
+            let mut text = first.to_owned();
+            let indent = " ".repeat(label.len());
+            while let Some(line) = lines.next_if(|l| l.starts_with(&indent)) {
+                text.push_str(&line[indent.len()..]);
+            }
+            if label == "  Anchor: " {
+                assert_eq!(&text, path);
+            } else {
+                assert!(text.starts_with(path), "{out}");
+            }
+        }
+    }
+}
+
+fn assert_fits_80_columns(out: &str) {
+    for line in out.lines() {
+        let width = unicode_width::UnicodeWidthStr::width(line) + line.matches('…').count();
+        assert!(width <= 80, "{width} columns: {line:?}");
+    }
+}
+
+#[test]
+fn recall_counts_every_ellipsis_as_two_columns() {
+    let d = repo();
+    let note = format!("keyword {}尾", "…".repeat(80));
+    ok(d.path(), Some(T0), &["memory", "save", &note]);
+    let out = ok(d.path(), Some(T0), &["memory", "recall", "keyword"]);
+    assert_fits_80_columns(&out);
+    assert_eq!(out.matches('…').count(), 80);
+    assert!(out.contains('尾'));
+}
+
+#[test]
+fn save_displays_control_characters_in_paths_without_changing_the_storage() {
+    let d = repo();
+    let path = "src/a\tb\nc.rs";
+    let out = ok(
+        d.path(),
+        Some(T0),
+        &["memory", "save", "--anchor", path, "paths"],
+    );
+    assert!(out.contains("  Anchor: src/a\\tb\\nc.rs\n"), "{out}");
+    let graph: serde_json::Value =
+        serde_json::from_slice(&fs::read(d.path().join(".repolens/memory/memory.json")).unwrap())
+            .unwrap();
+    assert_eq!(graph["nodes"][0]["anchors"][0], path);
+}
+
+#[test]
 fn no_anchor_grounding_and_plural_and_anchor_warning() {
     let d = repo();
     ok(d.path(), Some(T0), &["scan", "--root", "."]);

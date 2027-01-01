@@ -1886,7 +1886,7 @@ mod tests {
             assert!(l.starts_with("  ") && !l.starts_with("   "), "{md}");
         }
         for l in md.lines().skip(2) {
-            assert!(crate::findings::cols(l) <= 80, "{} cols: {l}", l.len());
+            assert!(crate::out::columns(l) <= 80, "{} cols: {l}", l.len());
         }
     }
 

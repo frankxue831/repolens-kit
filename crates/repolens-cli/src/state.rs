@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::out::{columns, cut};
 use crate::{brief::is_template_only_workspace_body, resolve_root_from};
 
 const SESSION_MEMORY_FILENAME: &str = "session-memory.md";
@@ -129,15 +130,12 @@ fn print_typed_memory(storage_dir: &Path) {
                 }
             }
             if let Some(newest) = graph.nodes.iter().max_by_key(|n| n.created) {
-                let mut content: String = newest.content.chars().take(60).collect();
-                if newest.content.chars().count() > 60 {
-                    content.push('…');
-                }
-                println!(
-                    "  Newest: {} \"{content}\" (importance {:.2})",
-                    repolens_app::memory_ops::memory_type_name(&newest.memory_type),
-                    newest.importance
-                );
+                let kind = repolens_app::memory_ops::memory_type_name(&newest.memory_type);
+                let prefix = format!("  Newest: {kind} \"");
+                let suffix = format!("\" (importance {:.2})", newest.importance);
+                let room = 80usize.saturating_sub(columns(&prefix) + columns(&suffix));
+                let preview = cut(&newest.content.replace(char::is_control, " "), room);
+                println!("{prefix}{preview}{suffix}");
             }
             let local = crate::brief::local_utc_offset_secs(graph.updated_at);
             match crate::brief::format_session_time(graph.updated_at, local) {
@@ -147,9 +145,8 @@ fn print_typed_memory(storage_dir: &Path) {
         }
     }
 
-    println!(
-        "  Written by: repolens memory save/recall, MCP memorize_insight / recall_longterm / forget_insight"
-    );
+    println!("  Written by: repolens memory save/recall,");
+    println!("              MCP memorize_insight / recall_longterm / forget_insight");
     println!("  Note: repolens remember does not write this file.");
 }
 

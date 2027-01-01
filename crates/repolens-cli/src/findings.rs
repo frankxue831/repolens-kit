@@ -13,7 +13,7 @@
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use std::path::{Path, PathBuf};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
 
 use repolens_app::discover::{list_pack_dirs, resolve_pack_ref};
 use repolens_app::summary::{SummaryMemoryTier, SummaryService};
@@ -23,6 +23,7 @@ use repolens_core::model::evidence::{
 use repolens_core::session::SessionStore;
 use repolens_core::storage::RepoStoragePaths;
 
+use crate::out::{columns, display_path, fitting_prefix};
 use crate::resolve_root_from;
 use crate::OutputFormat;
 
@@ -252,7 +253,7 @@ pub(crate) fn wrap_words(s: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for w in s.split_whitespace() {
-        if !cur.is_empty() && cols(&cur) + 1 + cols(w) > width {
+        if !cur.is_empty() && columns(&cur) + 1 + columns(w) > width {
             lines.push(std::mem::take(&mut cur));
         }
         if !cur.is_empty() {
@@ -347,7 +348,9 @@ fn render_findings_plain(pack_id: &str, findings: &[EvidenceFinding]) -> String 
         }
     }
     if !p.info.is_empty() {
-        let _ = writeln!(out);
+        if !p.flagged.is_empty() {
+            let _ = writeln!(out);
+        }
         let _ = writeln!(out, "Also noted, no action needed:");
         for line in p.info.iter().flatten() {
             let _ = writeln!(out, "{line}");
@@ -412,66 +415,50 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 /// default line fits in 80 columns.
 const PLAIN_TEXT_WIDTH: usize = 80 - 8;
 
-/// Fit `path` into `room` columns by dropping leading directories
-/// (`…/src/error.rs`). `None` when even the file name doesn't fit: a path
-/// is never cut mid-name.
+/// Prefer whole path components (`…/src/error.rs`). For a long filename,
+/// keep its suffix and extension (`…error.rs`) after the ellipsis.
 fn fit_path(path: &str, room: usize) -> Option<String> {
-    if cols(path) <= room {
+    if columns(path) <= room {
         return Some(path.to_string());
     }
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len())
-        .map(|start| format!("…/{}", parts[start..].join("/")))
-        .find(|tail| cols(tail) <= room)
+    let mut left = room.checked_sub(columns("…"))?;
+    let mut start = path.len();
+    for (i, g) in path.grapheme_indices(true).rev() {
+        let Some(rest) = left.checked_sub(columns(g)) else {
+            break;
+        };
+        left = rest;
+        start = i;
+    }
+    // Skip any partial folder at the start of the suffix that fits.
+    let suffix = &path[start..];
+    let tail = &suffix[suffix.find('/').unwrap_or(0)..];
+    (!tail.is_empty()).then(|| format!("…{tail}"))
 }
 
 /// Cut `s` to `width` columns at a word boundary, ending in "…" when
 /// shortened.
 fn fit_line(s: String, width: usize) -> String {
-    if cols(&s) <= width {
+    if columns(&s) <= width {
         return s;
     }
-    // Keep as many characters as fit in `width - 1` columns (room for
-    // the "…"), then back up to the last space.
-    let budget = width.saturating_sub(1);
-    let chars: Vec<char> = s.chars().collect();
-    let mut used = 0;
-    let mut keep = 0;
-    for c in &chars {
-        let w = UnicodeWidthChar::width(*c).unwrap_or(0);
-        if used + w > budget {
-            break;
-        }
-        used += w;
-        keep += 1;
-    }
-    let cut = if chars.get(keep) == Some(&' ') {
-        keep
+    // Reserve the ellipsis, then back up to the last space.
+    let budget = width.saturating_sub(columns("…"));
+    let prefix = fitting_prefix(&s, budget);
+    let head = if s[prefix.len()..].starts_with(' ') {
+        prefix
     } else {
-        chars[..keep]
-            .iter()
-            .rposition(|c| *c == ' ')
-            .filter(|&i| i > 0)
-            .unwrap_or(keep)
+        prefix.rsplit_once(' ').map_or(prefix, |(head, _)| head)
     };
-    let head: String = chars[..cut].iter().collect();
     format!("{}…", head.trim_end())
 }
 
-/// Terminal display columns of `s`: CJK and other wide characters count
-/// as 2, combining marks as 0 (#41 follow-up; `chars().count()` let a
-/// long Chinese path run past 80 columns).
-pub(crate) fn cols(s: &str) -> usize {
-    UnicodeWidthStr::width(s)
-}
-
 /// "{head}{path}{tail}" with the path shortened so the whole fits `width`.
-/// When even the file name doesn't fit, the example is dropped: `head`
-/// without its trailing ", e.g. " / ": ".
+/// If there is no room for a suffix, drop the example and its separator.
 fn with_path(head: &str, path: &str, tail: &str, width: usize) -> String {
-    let fixed = cols(head) + cols(tail);
+    let fixed = columns(head) + columns(tail);
     let room = width.saturating_sub(fixed);
-    match fit_path(path, room) {
+    match fit_path(&display_path(path), room) {
         Some(p) => fit_line(format!("{head}{p}{tail}"), width),
         None => fit_line(
             head.trim_end_matches(", e.g. ")
@@ -779,6 +766,17 @@ mod tests {
 
     const PY_NOTE: &str = "Python: imports read; cross-file calls and types not yet";
 
+    #[test]
+    fn only_separate_also_noted_with_a_blank_line_after_flagged_rows() {
+        let out = render_findings_plain("p", &[sample_finding()]);
+        assert!(out.contains("found nothing to flag.\nAlso noted,"), "{out}");
+
+        let mut flagged = sample_finding();
+        flagged.severity = FindingSeverity::High;
+        let out = render_findings_plain("p", &[flagged, sample_finding()]);
+        assert!(out.contains("was found\n\nAlso noted,"), "{out}");
+    }
+
     /// #32: the coverage note is not a finding row and not counted; it
     /// sits once below the rows.
     #[test]
@@ -794,7 +792,7 @@ mod tests {
         assert!(out.contains(&format!("\n  Coverage: {PY_NOTE}\n")), "{out}");
         assert!(!out.contains("aren't read"), "{out}");
         assert_eq!(out.matches(PY_NOTE).count(), 1, "{out}");
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
     }
 
     #[test]
@@ -818,7 +816,7 @@ mod tests {
         );
         let row = out.find("  Med   ").unwrap();
         assert!(out.find("  Coverage: ").unwrap() > row, "{out}");
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
     }
 
     #[test]
@@ -829,7 +827,7 @@ mod tests {
         let lines = PlainFindings::from_findings(&[f]).coverage;
         assert!(lines.len() > 1, "{lines:?}");
         for l in &lines {
-            assert!(cols(l) <= 80, "{l}");
+            assert!(columns(l) <= 80, "{l}");
             assert!(!l.ends_with('…'), "{l}");
         }
         let joined: Vec<&str> = lines.iter().flat_map(|l| l.split_whitespace()).collect();
@@ -873,7 +871,7 @@ mod tests {
             ),
             "{out}"
         );
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
     }
 
     /// With files listed, the line still counts only shared-crate files
@@ -924,7 +922,7 @@ mod tests {
             out.contains("2 widely imported files, e.g. cobra.go (11)"),
             "{out}"
         );
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
     }
 
     /// QA bug 2 on #41: widths are terminal columns, so a long Chinese
@@ -941,7 +939,7 @@ mod tests {
         f.severity = FindingSeverity::Medium;
         let out = render_findings_plain("p", &[f]);
         let row = out.lines().find(|l| l.starts_with("  Med   ")).unwrap();
-        assert!(cols(row) <= 80, "{} columns: {row}", cols(row));
+        assert!(columns(row) <= 80, "{} columns: {row}", columns(row));
         assert!(row.contains("…/"), "{row}");
         assert!(row.ends_with("工具函数.rs (12)"), "{row}");
         // The kept tail starts at a folder boundary: "…/" then a whole
@@ -949,13 +947,13 @@ mod tests {
         let tail = row.split("…/").nth(1).unwrap();
         let tail = tail.trim_end_matches(" (12)");
         assert!(path.ends_with(&format!("/{tail}")), "{tail}");
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
     }
 
     #[test]
     fn fit_line_counts_wide_characters_as_two_columns() {
         let out = fit_line("中文 中文 中文 中文".to_string(), 12);
-        assert!(cols(&out) <= 12, "{out}");
+        assert!(columns(&out) <= 12, "{out}");
         assert_eq!(out, "中文 中文…");
     }
 
@@ -966,24 +964,69 @@ mod tests {
         assert_eq!(fit_line("short".to_string(), 13), "short");
     }
 
-    /// #32: a path is never cut mid-name; an example that doesn't fit is
-    /// dropped instead (ManimSimpleRender's "…proxy_pattern_scene.py").
     #[test]
-    fn with_path_never_cuts_a_file_name() {
+    fn with_path_prefers_whole_components_then_keeps_the_filename_suffix() {
         let out = with_path(
             "Some files may be unused (imports only): 8, e.g. ",
             "explainer/scenes/very_long_proxy_pattern_scene.py",
             "",
             72,
         );
-        assert_eq!(out, "Some files may be unused (imports only): 8");
-        let out = with_path(
-            "8 widely imported files, e.g. ",
-            "a/b/c/src/sm4/scalar.rs",
-            " (11)",
-            50,
+        assert_eq!(
+            out,
+            "Some files may be unused (imports only): 8, e.g. …roxy_pattern_scene.py"
         );
-        assert_eq!(out, "8 widely imported files, e.g. …/sm4/scalar.rs (11)");
+
+        let head = "8 widely imported files, e.g. ";
+        let path = "a/b/c/src/sm4/scalar.rs";
+        assert_eq!(
+            with_path(head, path, " (11)", 51),
+            format!("{head}…/sm4/scalar.rs (11)")
+        );
+        assert_eq!(
+            with_path(head, path, " (11)", 50),
+            format!("{head}…/scalar.rs (11)")
+        );
+    }
+
+    #[test]
+    fn shortened_examples_keep_whole_graphemes_and_the_import_count() {
+        let path = format!("{}♥️.rs", "a".repeat(45));
+        let line = with_path("1 widely imported file: ", &path, " (11)", 72);
+        assert!(line.ends_with("♥️.rs (11)"), "{line}");
+        assert!(columns(&line) <= 72, "{line}");
+    }
+
+    #[test]
+    fn plain_examples_show_path_controls_without_breaking_the_row() {
+        let path = format!("{}\nbad.rs", "文".repeat(32));
+        let line = with_path("1 widely imported file: ", &path, " (11)", 72);
+        assert!(line.ends_with("\\nbad.rs (11)"), "{line}");
+        assert!(!line.contains(char::is_control), "{line}");
+        assert!(columns(&line) <= 72, "{line}");
+    }
+
+    #[test]
+    fn plain_row_keeps_a_wide_suffix_and_count_within_80_columns() {
+        // The label, sentence and count leave 43 columns for the path.
+        let suffix = format!("{}……工具.rs", "文".repeat(15));
+        for (prefix, marker) in [("甲", "甲"), ("甲乙", "…")] {
+            let f = fan_in_finding(json!({
+                "sample": [{"path": format!("{prefix}{suffix}"), "inboundEdges": 11}]
+            }));
+            let out = render_findings_plain("p", &[f]);
+            assert!(
+                out.contains(&format!(
+                    "  Info  1 widely imported file: {marker}{suffix} (11)\n"
+                )),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_line_counts_existing_ellipses_and_the_truncation_marker() {
+        assert_eq!(fit_line("a……bcdef".to_string(), 8), "a……b…");
     }
 
     fn orphan_finding(count: serde_json::Value, sample: &[&str]) -> EvidenceFinding {
@@ -1065,7 +1108,7 @@ mod tests {
             ),
             "{out}"
         );
-        assert!(out.lines().all(|l| cols(l) <= 80), "{out}");
+        assert!(out.lines().all(|l| columns(l) <= 80), "{out}");
         // zod's count fits whole, measured in display columns.
         let f = orphan_finding(
             json!({"graphOrphanCount": 544, "sourceOrphanCount": 86, "loadedByNameCount": 291}),
@@ -1074,7 +1117,7 @@ mod tests {
         let out = render_findings_plain("p", &[f]);
         let line = "        Left out: 291 files loaded by name (tests, build scripts, configs, …)";
         assert!(out.lines().any(|l| l == line), "{out}");
-        assert!(cols(line) <= 80);
+        assert!(columns(line) <= 80);
         // No count (older packs): no line.
         let f = orphan_finding(
             json!({"graphOrphanCount": 9, "sourceOrphanCount": 2}),

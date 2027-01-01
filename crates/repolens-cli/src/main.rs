@@ -393,7 +393,39 @@ fn resolve_root_from(root: Option<PathBuf>, cwd: &std::path::Path) -> Result<Pat
 }
 
 fn emit_bootstrap_error(err: &str) {
-    eprintln!("{}", serde_json::json!({ "error": err }));
+    use std::io::IsTerminal;
+    if !std::io::stderr().is_terminal() || std::env::var_os("CI").is_some() {
+        eprintln!("{}", serde_json::json!({ "error": err }));
+        return;
+    }
+
+    // Keep clap's layout, but never send terminal controls from paths or arguments.
+    let message = err
+        .trim_end_matches('\n')
+        .replace(|c: char| c.is_control() && c != '\n', " ");
+    let indent = if message.starts_with("error: ") {
+        ""
+    } else {
+        eprintln!("error: bootstrap failed");
+        "  "
+    };
+    for line in message.lines() {
+        if indent.len() + out::columns(line) <= 80 {
+            eprintln!("{indent}{line}");
+            continue;
+        }
+        let lines = if let Some(usage) = line.strip_prefix("Usage: ") {
+            // Wrap before an option so its value stays on the same line.
+            let mut parts = usage.split(" --");
+            let command = parts.next().unwrap_or_default();
+            let options: Vec<_> = parts.map(|part| format!("--{part}")).collect();
+            let words = std::iter::once(command).chain(options.iter().map(String::as_str));
+            out::fit_words("Usage: ", words, 80)
+        } else {
+            out::fit_words(indent, line.split(' '), 80)
+        };
+        eprintln!("{}", lines.join("\n"));
+    }
 }
 
 fn run_scan(args: ScanArgs) -> Result<()> {

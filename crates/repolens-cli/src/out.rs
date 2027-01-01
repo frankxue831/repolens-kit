@@ -14,8 +14,111 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 static CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Display width of a single line after expanding tabs. Reserve two columns
+/// for every ellipsis, as on terminals that render it wide.
+pub(crate) fn columns(s: &str) -> usize {
+    s.width() + s.matches('…').count()
+}
+
+/// Keep a filename on one logical line, with control characters visible.
+pub(crate) fn display_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Prefix that fits without splitting a displayed character.
+pub(crate) fn fitting_prefix(s: &str, mut room: usize) -> &str {
+    for (i, g) in s.grapheme_indices(true) {
+        let Some(rest) = room.checked_sub(columns(g)) else {
+            return &s[..i];
+        };
+        room = rest;
+    }
+    s
+}
+
+/// Shorten a preview to fit its remaining columns, including the ellipsis.
+pub(crate) fn cut(s: &str, width: usize) -> String {
+    if columns(s) <= width {
+        return s.to_owned();
+    }
+    let Some(room) = width.checked_sub(columns("…")) else {
+        return String::new();
+    };
+    format!("{}…", fitting_prefix(s, room))
+}
+
+/// Keep the first word beside its label and align wrapped lines below it.
+pub(crate) fn fit_words<'a>(
+    prefix: &str,
+    words: impl Iterator<Item = &'a str>,
+    width: usize,
+) -> Vec<String> {
+    let room = width.saturating_sub(columns(prefix)).max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    // Extra spaces seen since the last word (`split(' ')` yields one empty
+    // piece per space beyond the first), kept only if the next word stays
+    // on this line.
+    let mut gap = 0usize;
+    for word in words {
+        if word.is_empty() {
+            gap += 1;
+            continue;
+        }
+        let sep = if cur.is_empty() { 0 } else { gap + 1 };
+        gap = 0;
+        if columns(&cur) + sep + columns(word) <= room {
+            cur.push_str(&" ".repeat(sep));
+            cur.push_str(word);
+            continue;
+        }
+        if !cur.is_empty() && columns(word) <= room {
+            lines.push(std::mem::take(&mut cur));
+            cur.push_str(word);
+            continue;
+        }
+        // Too wide for any line: fill the current line, then split.
+        if !cur.is_empty() {
+            if columns(&cur) + sep < room {
+                cur.push_str(&" ".repeat(sep));
+            } else {
+                lines.push(std::mem::take(&mut cur));
+            }
+        }
+        let mut used = columns(&cur);
+        for g in word.graphemes(true) {
+            let w = columns(g);
+            if !cur.is_empty() && used + w > room {
+                lines.push(std::mem::take(&mut cur));
+                used = 0;
+            }
+            cur.push_str(g);
+            used += w;
+        }
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    let indent = " ".repeat(columns(prefix));
+    lines[0].insert_str(0, prefix);
+    for line in &mut lines[1..] {
+        line.insert_str(0, &indent);
+    }
+    lines
+}
 
 /// Write `args` to stdout; a closed stdout is not an error.
 pub fn print(args: fmt::Arguments<'_>) {
@@ -58,6 +161,12 @@ pub fn fail(err: &io::Error) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_counts_the_full_width_of_emoji_presentation_sequences() {
+        let preview = cut(&"♥️".repeat(25), 40);
+        assert_eq!(preview, format!("{}…", "♥️".repeat(19)));
+    }
 
     #[test]
     fn write_error_is_one_short_line() {

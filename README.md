@@ -125,9 +125,10 @@ Typed memory graph
   Types:
     CONVENTION: 1
     DECISION: 1
-  Newest: CONVENTION "ripgrep CLI entry point is crates/core/main.rs and flag pars…" (importance 0.80)
+  Newest: CONVENTION "ripgrep CLI entry point is crates/cor…" (importance 0.80)
   Last updated: 2026-10-25 13:29:24 +08:00 (2026-10-25 05:29:24 UTC)
-  Written by: repolens memory save/recall, MCP memorize_insight / recall_longterm / forget_insight
+  Written by: repolens memory save/recall,
+              MCP memorize_insight / recall_longterm / forget_insight
   Note: repolens remember does not write this file.
 
 Session handoff markdown
@@ -276,6 +277,8 @@ cargo test --workspace
 cargo run -- scan --root <path>
 cargo run -- mcp                  # start MCP server over STDIO
 ```
+
+For `repolens bootstrap start`, `finish` and `abort`, errors appear as plain text on an interactive stderr. Redirect stderr or set `CI` to receive a single JSON error object. Successful commands still write JSON to stdout.
 
 Pre-push gate: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 

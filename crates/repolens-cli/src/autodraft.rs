@@ -1290,11 +1290,6 @@ fn id_ranges(ids: &[usize]) -> Vec<(String, usize)> {
 /// Widest summary line, in terminal columns.
 const SUMMARY_WIDTH: usize = 80;
 
-/// Columns of `s`, with `…` counted as 2 (it is wide in CJK terminals).
-fn summary_cols(s: &str) -> usize {
-    crate::findings::cols(s) + s.matches('\u{2026}').count()
-}
-
 /// `- cargo: 7 drafts (D-003–D-009)`. When the ids interleave with another
 /// tool's and the line would pass 80 columns, the first runs are listed
 /// and the rest counted: `(D-003, D-005 … and 12 more)`.
@@ -1305,7 +1300,7 @@ fn ci_summary_line(tool: &str, ids: &[usize]) -> String {
     let parts = id_ranges(ids);
     let all: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
     let full = format!("{head}{})", all.join(", "));
-    if summary_cols(&full) <= SUMMARY_WIDTH {
+    if crate::out::columns(&full) <= SUMMARY_WIDTH {
         return full;
     }
     let mut keep = parts.len() - 1;
@@ -1314,7 +1309,7 @@ fn ci_summary_line(tool: &str, ids: &[usize]) -> String {
         let list = all[..keep].join(", ");
         let sep = if keep == 0 { "" } else { " " };
         let line = format!("{head}{list}{sep}\u{2026} and {} more)", n - shown);
-        if keep == 0 || summary_cols(&line) <= SUMMARY_WIDTH {
+        if keep == 0 || crate::out::columns(&line) <= SUMMARY_WIDTH {
             return line;
         }
         keep -= 1;
@@ -1860,9 +1855,9 @@ mod tests {
         assert_eq!(summary.len(), 2);
         for line in &summary {
             assert!(
-                summary_cols(line) <= 80,
+                crate::out::columns(line) <= 80,
                 "{} cols: {line}",
-                summary_cols(line)
+                crate::out::columns(line)
             );
             let (listed, rest) = line.split_once(" \u{2026} and ").expect(line);
             let more: usize = rest.trim_end_matches(" more)").parse().unwrap();
@@ -2091,7 +2086,7 @@ mod tests {
         // citation, as on any line, can run past it.
         for l in overview.lines().filter(|l| l.contains("(runs ")) {
             let said = l.split(" (from ").next().unwrap();
-            assert!(crate::findings::cols(said) <= 80, "too wide: {said}");
+            assert!(crate::out::columns(said) <= 80, "too wide: {said}");
         }
     }
 
