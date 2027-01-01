@@ -172,6 +172,7 @@ pub fn handle_analyze_health(
         pack_id: &pid,
         commit: index.manifest.head_commit.as_deref(),
         profile: &profile,
+        file_entries: &index.entries,
         repo_context: &repo_context,
         graph: Some(&graph),
         graph_health: Some(&graph_health),

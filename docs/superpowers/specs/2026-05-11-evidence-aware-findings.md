@@ -321,12 +321,13 @@ The retired signal fired at `framework_count > 5` with a "may increase maintenan
 ### What F-LOCKFILE-MISSING-NON-CARGO looks like
 
 - `id`: `F-LOCKFILE-MISSING-NON-CARGO`
-- `fires when`: `dependency_risk.build_system.is_some()` AND `build_system != "cargo"` (case-insensitive) AND `dependency_risk.lockfile_present == false`.
+- `fires when`: The detected primary build system is non-Cargo, has a known set of accepted lockfiles, and none of those exact root paths occurs in the complete pack file inventory. Include excluded file records in this check. The `NodeLibrary`, `PythonPackage` and `JavaLibrary` exemptions still apply. Cargo uses `F-CARGO-LOCK-STATE`.
 - `severity`: `Low` (composite "build system without lockfile" suggestion, not a verified-tier finding).
 - `classification`: `Actionable`
 - `knowledge_layer`: `Heuristic`
 - `evidence_grade`: `Unaudited` — the cross-language lockfile-state catalogue does not yet exist in doc-06 §5. F-CARGO-LOCK-STATE is backed by the Cargo-specific lockfile-state invariant catalogue; a future PR can generalise and promote this finding once the catalogue extends to npm / poetry / go.sum / etc.
-- `evidence`: `profile.buildSystem` observation + heuristic-judgment item recording the "build system implies lockfile expectation" rule.
+- `evidence`: The `profile.buildSystem` observation identifies the selected build system. In the heuristic judgment, `observedValue.lockfilePresent` records whether any known root lockfile exists. The finding reports `matchingLockfilePresent: false` and lists the accepted names in `expectedLockfiles`.
+- `example`: A Poetry CLI application with only `uv.lock` at the root has `lockfilePresent: true` and still triggers this finding because `poetry.lock` is missing. Adding a root `poetry.lock` clears the finding. The generic dependency risk calculation stays unchanged.
 - `does_not_imply`: `the project is broken`, `the project is misconfigured`, `a lockfile would resolve all reproducibility concerns`.
 - `limitations`: `LIVE_ROOT_VS_PACK_TIME_DIVERGENCE_POSSIBLE` (lockfile presence is read from the pack's file inventory; a lockfile added/removed in the working tree after the scan is not reflected).
 - `action`: `ReviewIfMaintainerPain`
@@ -355,7 +356,7 @@ From the code:
 - 5 retired tests in `repolens-profile/src/health.rs` (`dominant_module_signal_fires_above_80_percent`, `test_health_with_cycles_signal`, `test_health_without_graph_input`, `test_health_orphan_signal_threshold`, `test_health_low_test_ratio_signal`) — the behaviours they pinned are no longer emitted; the calibrated versions are tested in `evidence_findings/tests.rs`.
 - 1 new replacement test in `health.rs` (`graph_health_carried_through_to_report`) — verifies `graph_health` round-trips through the report so the evidence-findings builder can still consume it.
 - 4 new unit tests in `evidence_findings/tests.rs` for `F-DEPENDENCY-CYCLES`: skipped when cycle_count is zero, fires with `Low` severity for small counts, escalates to `High` for ≥ 6 cycles, and references `I-GRAPH-CYCLES-EXCLUDE-DECLARES`.
-- 5 new unit tests for `F-LOCKFILE-MISSING-NON-CARGO`: fires for npm without lockfile, skipped for Cargo (F-CARGO-LOCK-STATE covers it), skipped when lockfile is present, skipped when no build system is detected, skipped when `dependency_risk` is not threaded through (no panic from old call sites).
+- 5 new unit tests for `F-LOCKFILE-MISSING-NON-CARGO`: fires for npm without lockfile, skipped for Cargo (F-CARGO-LOCK-STATE covers it), skipped when a matching root lockfile is present, skipped when no build system is detected, skipped when `dependency_risk` is not threaded through (no panic from old call sites).
 - `analyze_health_returns_structure_and_risk` updated to assert that `signals` is ABSENT and `evidenceFindings` is present.
 - `analyze_health_calibration_calls_out_graph_health_metrics` updated to assert `signals` is not in the calibration legacy list.
 - `get_summary_calibration_calls_out_stats_and_graph_health` updated to assert `health.signals` is not in the calibration legacy list.

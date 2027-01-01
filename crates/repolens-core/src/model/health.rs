@@ -59,6 +59,9 @@ pub struct DependencyRisk {
     pub build_system: Option<String>,
     pub framework_count: i32,
     pub missing_version_count: i32,
+    /// Any recognized root lockfile in the full pack inventory, irrespective
+    /// of the detected build system. This compatibility signal does not
+    /// establish that the build system's matching lockfile is present.
     pub lockfile_present: bool,
     pub risk_level: String,
 }

@@ -1316,6 +1316,7 @@ pub fn handle_find_dead_code(
         pack_id: &pid,
         commit: index.manifest.head_commit.as_deref(),
         profile: &profile,
+        file_entries: &index.entries,
         repo_context: &repo_context,
         graph: Some(&graph),
         graph_health: Some(&graph_health),

@@ -22,6 +22,7 @@ use repolens_core::model::evidence::{
     EvidenceSource, FindingClassification, FindingId, FindingSeverity, InferenceStrength,
     Limitation, RecommendedAction, RepoContextTag, ResponsibleInference, ScopeTime,
 };
+use repolens_core::model::file_entry::FileEntry;
 use repolens_core::model::graph::FileGraph;
 use repolens_core::model::health::GraphHealthInput;
 use repolens_core::model::profile::{ProjectProfile, ProjectType};
@@ -80,6 +81,9 @@ pub struct EvidenceFindingsBuilder<'a> {
     pub pack_id: &'a str,
     pub commit: Option<&'a str>,
     pub profile: &'a ProjectProfile,
+    /// Full pack inventory, including excluded file records. Lockfile advice
+    /// matches exact root file paths against the detected build system.
+    pub file_entries: &'a [FileEntry],
     pub repo_context: &'a RepoContext,
     pub graph: Option<&'a FileGraph>,
     pub graph_health: Option<&'a GraphHealthInput>,
@@ -94,10 +98,10 @@ pub struct EvidenceFindingsBuilder<'a> {
     /// `RustBinary` tag, which also counts scripts and nested workspaces.
     pub cargo_has_binary: Option<bool>,
     pub referenced_files: Option<&'a std::collections::HashSet<String>>,
-    /// Computed `DependencyRisk` (build system, lockfile presence). Consumed
-    /// by `F-LOCKFILE-MISSING-NON-CARGO` to detect non-Cargo build systems
-    /// that lack a lockfile. Cargo-specific cases are covered by
-    /// `F-CARGO-LOCK-STATE` via `lockfile_state` and a Rust-context check.
+    /// Computed `DependencyRisk`. Its generic lockfile-presence signal does
+    /// not establish that the detected build system's lockfile is present;
+    /// `F-LOCKFILE-MISSING-NON-CARGO` checks `file_entries` for that separately.
+    /// Cargo-specific cases are covered by `F-CARGO-LOCK-STATE`.
     pub dependency_risk: Option<&'a repolens_core::model::health::DependencyRisk>,
 }
 

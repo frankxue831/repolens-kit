@@ -41,6 +41,7 @@ fn builder<'a>(
         pack_id: "pack-test",
         commit: None,
         profile,
+        file_entries: &[],
         repo_context: ctx,
         graph,
         graph_health,
@@ -61,6 +62,7 @@ fn builder_with_risk<'a>(
         pack_id: "pack-test",
         commit: None,
         profile,
+        file_entries: &[],
         repo_context: ctx,
         graph: None,
         graph_health: None,
@@ -1381,7 +1383,18 @@ fn lockfile_missing_non_cargo_skipped_when_lockfile_present() {
     let profile = rust_library_profile(vec![]);
     let ctx = rust_lib_ctx(&profile, &[]);
     let r = risk(Some("poetry"), true);
-    let b = builder_with_risk(&profile, &ctx, &r);
+    let entries = vec![FileEntry {
+        path: "poetry.lock".into(),
+        sha256: "".into(),
+        language: "".into(),
+        loc: 0,
+        included: true,
+        reason: "included".into(),
+        content_path: None,
+        symbols: vec![],
+    }];
+    let mut b = builder_with_risk(&profile, &ctx, &r);
+    b.file_entries = &entries;
     assert!(
         b.build()
             .iter()

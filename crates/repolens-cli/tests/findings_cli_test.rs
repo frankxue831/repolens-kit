@@ -44,6 +44,68 @@ fn scan(root: &Path) {
 }
 
 #[test]
+fn incremental_findings_require_the_poetry_lockfile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(
+        root.join("pyproject.toml"),
+        "[project]\nname = \"tool\"\n[project.scripts]\ntool = \"tool:main\"\n[tool.poetry]\npackage-mode = true\n",
+    ).unwrap();
+    fs::write(root.join("tool.py"), "def main():\n    return 0\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Poetry CLI"]);
+    scan(root);
+    let check = |missing: bool| {
+        let json: serde_json::Value = serde_json::from_str(&findings(root, &["--json"])).unwrap();
+        let finding = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "F-LOCKFILE-MISSING-NON-CARGO");
+        assert_eq!(finding.is_some(), missing, "{json}");
+        if let Some(f) = finding {
+            assert!(
+                f["inference"]["statement"]
+                    .as_str()
+                    .unwrap()
+                    .contains("poetry.lock"),
+                "{f}"
+            );
+        }
+    };
+    check(true);
+    for lock in ["package-lock.json", "uv.lock", "poetry.lock"] {
+        if lock == "uv.lock" {
+            fs::remove_file(root.join("package-lock.json")).unwrap();
+        }
+        fs::write(root.join(lock), "{}\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", lock]);
+        let out = Command::new(binary())
+            .args(["scan", "--root", "."])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("Scan complete (incremental)"),
+            "{out:?}"
+        );
+        check(lock != "poetry.lock");
+    }
+}
+
+#[test]
 fn findings_verbose_renders_full_markdown() {
     let dir = tempfile::tempdir().unwrap();
     write_tiny_repo(dir.path());

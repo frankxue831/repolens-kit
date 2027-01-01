@@ -95,6 +95,7 @@ pub(crate) fn generate_and_write_profile(
         pack_id: &pack_id,
         commit: index.manifest.head_commit.as_deref(),
         profile: &profile,
+        file_entries: &index.entries,
         repo_context: &repo_context,
         graph: Some(graph),
         graph_health: Some(&ghi),
