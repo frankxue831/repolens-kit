@@ -37,13 +37,9 @@ python3 scripts/audit-dependencies.py
 ```
 
 CI also runs this check weekly and on manual dispatch. Review soundness and
-maintenance warnings for the affected features and platforms. Unapproved
-vulnerabilities, yanked crates, registry lookup failures and unexpected Git or
-registry sources fail the check.
-
-The temporary exception for [RUSTSEC-2026-0462](https://rustsec.org/advisories/RUSTSEC-2026-0462.html)
-expires on 2027-04-01 UTC. Reassess it before changing rmcp or its transports.
-Remove the exception and its guard when moving to a fixed version.
+maintenance warnings for the affected features and platforms. Vulnerabilities,
+ignored advisories, yanked crates, registry lookup failures and unexpected Git
+or registry sources fail the check.
 
 ## Pull request guidelines
 

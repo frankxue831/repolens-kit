@@ -1,14 +1,22 @@
+use std::borrow::Cow;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo},
+    handler::server::{
+        common::schema_for_type, router::tool::ToolRouter, tool::ToolCallContext,
+        wrapper::Parameters,
+    },
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ProtocolVersion, ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
     tool, tool_handler, tool_router,
     transport::io::stdio,
-    ErrorData as McpError, ServerHandler, ServiceExt,
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -95,7 +103,7 @@ pub struct SearchCodeParams {
 
 fn err_json(msg: &str) -> Result<CallToolResult, McpError> {
     let value = serde_json::json!({ "error": msg });
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         value.to_string(),
     )]))
 }
@@ -106,7 +114,6 @@ fn err_json(msg: &str) -> Result<CallToolResult, McpError> {
 
 #[derive(Clone)]
 pub struct RepoLensMcpServer {
-    #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     resolver: Arc<PackResolver>,
     search: Arc<SearchService>,
@@ -118,6 +125,8 @@ impl std::fmt::Debug for RepoLensMcpServer {
     }
 }
 
+// Use the full parameter schemas throughout. rmcp 3's default input schemas
+// strip the top-level title that existing clients see in tools/list.
 #[tool_router]
 impl RepoLensMcpServer {
     pub fn new() -> Self {
@@ -134,6 +143,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "discover_packs",
+        input_schema = schema_for_type::<DiscoverPacksParams>(),
         description = "Discover available scan packs for a repository. Returns the latest pack path and the full sorted list of available packs (each with `packId` and `path`). The `packId` form (`pack-YYYYMMDD-HHMMSS`) is accepted as a `beforePack` / `afterPack` alias on `compare_summaries` when called with `root`."
     )]
     fn discover_packs(
@@ -218,6 +228,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "read_file_content",
+        input_schema = schema_for_type::<ReadFileContentParams>(),
         description = "Read file content from a scan pack. Supports detail levels: 'full' (default), 'outline' (symbols only, no file I/O), 'signatures' (declarations/imports only). Line range applies to full/signatures modes."
     )]
     fn read_file_content(
@@ -439,6 +450,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "search_code",
+        input_schema = schema_for_type::<SearchCodeParams>(),
         description = "Search pack entries by path, content (with optional regex), or symbol name."
     )]
     fn search_code(
@@ -534,6 +546,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_profile",
+        input_schema = schema_for_type::<tools::profile::GetProfileParams>(),
         description = "Get the project profile: build system, frameworks, entry points, language distribution, modules."
     )]
     fn get_profile(
@@ -547,6 +560,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "analyze_health",
+        input_schema = schema_for_type::<tools::profile::AnalyzeHealthParams>(),
         description = "Analyze repository health: structure metrics, dependency risk, and signals."
     )]
     fn analyze_health(
@@ -560,6 +574,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_graph",
+        input_schema = schema_for_type::<tools::graph::GetGraphParams>(),
         description = "Get the full graph or the neighborhood within depth hops of file in either direction. Optional limit (1–200 nodes) keeps the nearest nodes first, breaking ties by path. Without file, limited results use path order. A limited query includes all edges between selected nodes and reports totalNodes, totalEdges, returnedNodes, returnedEdges and truncated."
     )]
     fn get_graph(
@@ -573,6 +588,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_callers",
+        input_schema = schema_for_type::<tools::graph::GetCallersParams>(),
         description = "Find files that directly depend on a given file (incoming edges). Entries are incoming dependency edges of six types (imports, extends, implements, calls, type_ref, declares); `calls`-typed edges are extracted for Java (method invocations) and Rust (bare and scoped function calls; receiver method calls excluded), so other languages' results reflect imports/type references, not call sites — see `edgeTypeBreakdown` and `callEdgeCoverage` in the response. Returns up to `limit` results (default 50, max 200); `totalCallers` is the exact pre-truncation count and `truncated` flags a capped response."
     )]
     fn get_callers(
@@ -586,6 +602,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_dependencies",
+        input_schema = schema_for_type::<tools::graph::GetDependenciesParams>(),
         description = "Find all files that a given file directly depends on (outgoing edges)."
     )]
     fn get_dependencies(
@@ -599,6 +616,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_impact",
+        input_schema = schema_for_type::<tools::graph::GetImpactParams>(),
         description = "Given changed files, find all transitively affected downstream files with propagation paths. Seed with `files` (array) or `file` (single path, same spelling as get_callers/get_dependencies). `declares` edges (module-tree containment) are not traversed — see `excludedEdgeTypes` in the payload."
     )]
     fn get_impact(
@@ -612,6 +630,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "find_cycles",
+        input_schema = schema_for_type::<tools::graph::FindCyclesParams>(),
         description = "Detect dependency cycles (strongly connected components) in the file graph. Returns cycles with all internal structural edges. Optionally filter to cycles involving a specific file."
     )]
     fn find_cycles(
@@ -625,6 +644,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "find_dead_code",
+        input_schema = schema_for_type::<tools::graph::FindDeadCodeParams>(),
         description = "Find files with zero inbound structural dependencies (imports/extends/implements/type_ref). These are potential dead code — nothing in the codebase references them. Entry points are excluded. Supports filtering by language and directory."
     )]
     fn find_dead_code(
@@ -638,6 +658,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_conventions",
+        input_schema = schema_for_type::<tools::conventions::GetConventionsParams>(),
         description = "Read project conventions over a curated root-level allowlist (CLAUDE.md, AGENTS.md, GEMINI.md, .github/copilot-instructions.md, .cursorrules, CONVENTIONS.md, CONTRIBUTING.md, BACKLOG.md) plus .claude/rules/*.md, returned as a sources[] manifest that reports found and missing files."
     )]
     fn get_conventions(
@@ -651,6 +672,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_architecture",
+        input_schema = schema_for_type::<tools::architecture::GetArchitectureParams>(),
         description = "Get architecture overview (directory-level) or scoped subgraph with connectivity analysis."
     )]
     fn get_architecture(
@@ -664,6 +686,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "get_summary",
+        input_schema = schema_for_type::<tools::summary::GetSummaryParams>(),
         description = "Get a tiered repository summary. Detail levels: 'compact' (~2KB), 'standard' (~8KB), 'full' (~25KB)."
     )]
     fn get_summary(
@@ -677,6 +700,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "compare_summaries",
+        input_schema = schema_for_type::<tools::summary::CompareSummariesParams>(),
         description = "Compare two scan packs: fitness delta, metric changes, and recommendation diffs."
     )]
     fn compare_summaries(
@@ -690,6 +714,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "memorize_insight",
+        input_schema = schema_for_type::<tools::memory::MemorizeInsightParams>(),
         description = "Store a memory about the repository. Returns created ID or duplicate detection."
     )]
     fn memorize_insight(
@@ -703,6 +728,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "recall_longterm",
+        input_schema = schema_for_type::<tools::memory::RecallLongtermParams>(),
         description = "Search and rank stored memories by keyword relevance. Runs lazy decay if needed. Returns grounding status per result."
     )]
     fn recall_longterm(
@@ -716,6 +742,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "forget_insight",
+        input_schema = schema_for_type::<tools::memory::ForgetInsightParams>(),
         description = "Preview memory deletion by ID or keyword. Queries skip faded memories. Use an ID to select a faded memory. Set confirm=true to delete."
     )]
     fn forget_insight(
@@ -729,6 +756,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_compile",
+        input_schema = schema_for_type::<tools::wiki::WikiCompileParams>(),
         description = "Create or update a wiki article in the compiled-knowledge layer. \
                        Assesses staleness against the active pack. Returns status, id, path, and staleness."
     )]
@@ -743,6 +771,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_read",
+        input_schema = schema_for_type::<tools::wiki::WikiReadParams>(),
         description = "Read a wiki article by ID, returning its metadata and Markdown body."
     )]
     fn wiki_read(
@@ -756,6 +785,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_search",
+        input_schema = schema_for_type::<tools::wiki::WikiSearchParams>(),
         description = "Search wiki articles using BM25 full-text search (with stemming and field boosts), \
                        with optional type/tag filters and phraseQuery for exact-phrase matching. \
                        Falls back to keyword search if the search index is unavailable."
@@ -771,6 +801,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_index",
+        input_schema = schema_for_type::<tools::wiki::WikiIndexParams>(),
         description = "List all wiki articles grouped by type. Optional articleType filter."
     )]
     fn wiki_index(
@@ -784,6 +815,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_lint",
+        input_schema = schema_for_type::<tools::wiki::WikiLintParams>(),
         description = "Lint the wiki: flag stale articles, detect broken memory references, \
                        and report coverage gaps (uncovered files vs wiki anchors)."
     )]
@@ -798,6 +830,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_delete",
+        input_schema = schema_for_type::<tools::wiki::WikiDeleteParams>(),
         description = "Delete a wiki article by ID. Dry-run by default (confirm=true to actually delete)."
     )]
     fn wiki_delete(
@@ -811,6 +844,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_suggest",
+        input_schema = schema_for_type::<tools::wiki::WikiSuggestParams>(),
         description = "Suggest wiki articles for uncovered modules, ranked by importance (centrality, size, dependencies)."
     )]
     fn wiki_suggest(
@@ -824,6 +858,7 @@ impl RepoLensMcpServer {
 
     #[tool(
         name = "wiki_ingest_external",
+        input_schema = schema_for_type::<tools::wiki::WikiIngestExternalParams>(),
         description = "Ingest pre-fetched external content (API docs, library guides) into the wiki \
                        with source attribution. The agent provides the content; RepoLens stores and indexes it."
     )]
@@ -835,10 +870,35 @@ impl RepoLensMcpServer {
     }
 }
 
-#[tool_handler]
+// Keep the protocol revisions served by v0.2.2 across SDK upgrades.
+const MAX_PROTOCOL: ProtocolVersion = ProtocolVersion::V_2025_06_18;
+
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for RepoLensMcpServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Cow::Borrowed(ProtocolVersion::known_up_to(&MAX_PROTOCOL))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        // rmcp 3's ToolRouter::call converts argument deserialization errors
+        // to tool results. Dispatch enabled routes directly to preserve -32602.
+        let call = ToolCallContext::new(self, request, context);
+        let route = self
+            .tool_router
+            .map
+            .get(call.name())
+            .filter(|_| !self.tool_router.is_disabled(call.name()))
+            .ok_or_else(|| McpError::invalid_params("tool not found", None))?;
+        (route.call)(call).await
+    }
+
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_protocol_version(MAX_PROTOCOL)
             .with_server_info(Implementation::new("repolens", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "RepoLens MCP server provides access to scanned codebase packs. \

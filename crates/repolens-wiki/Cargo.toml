@@ -12,7 +12,7 @@ authors.workspace = true
 repolens-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = "0.9"
+yaml_serde = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
