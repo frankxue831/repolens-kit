@@ -3,14 +3,14 @@ Template: known-constraints.md
 Lives at:  .repolens/known-constraints.md (after `repolens init`)
 Purpose:   The list of rules a plan must respect. Read by `repolens validate-plan` (warnings only — does not prove plans valid).
 Owner:     Humans. Agents may PROPOSE additions in their session summary, but only humans
-           promote a constraint to this file with confidence: HumanVerified.
+           approve a constraint for inclusion in the active list.
 -->
 
 # Known Constraints
 
 > Rules that bind any change in this repo. Each constraint should be a single, testable assertion. If you cannot decide whether a plan violates it without ambiguity, the constraint is too vague — split it.
 
-Each entry follows the schema in [`docs/memory-safety.md`](../../memory-safety.md). Fields: `id`, `type: constraint`, `confidence`, `evidence`, `verifiedBy`, `createdAt`, `invalidatesWhen`, `status`.
+Record each rule in Markdown using the fields below. Only a human can mark it as verified.
 
 ---
 
@@ -52,7 +52,7 @@ Each entry follows the schema in [`docs/memory-safety.md`](../../memory-safety.m
 
 - Adding a constraint requires citing a source: docs path, commit, or explicit human ratification in a session summary.
 - Removing a constraint requires writing a `Supersedes` edge or noting it under "Retired" with a reason — never silent deletion.
-- Agents proposing constraints should write them as `hypothesis` memories first; humans promote to `constraint` here.
+- Agents can propose a rule in a session summary. A human reviews its evidence before adding it here.
 
 ## See also
 

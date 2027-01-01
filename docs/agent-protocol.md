@@ -14,7 +14,7 @@ This protocol exists for one reason: to keep agent assumptions from quietly beco
 
 Before reading code with the intent to change it, ask RepoLens for the task-specific brief.
 
-- **Shipped (Round 3):** `repolens brief --task "<task description>"` writes `.repolens/current-agent-brief.md` deterministically from `.repolens/` workspace files. It does not yet read the scan pack, call MCP tools, or use an LLM — agents wanting richer context should still compose `get_summary` + `get_conventions` + `recall_longterm` via MCP on top of the brief.
+- `repolens brief --task "<task description>"` writes `.repolens/current-agent-brief.md`. It uses local workspace files, available scan data and saved notes to find matches for the task. Add `--stdout` to preview the brief without overwriting the file.
 - **Shipped:** `repolens state` shows the local persistence surfaces side-by-side before you rely on them: scan packs are derived and regenerable, `.repolens/memory/memory.json` is the typed memory graph, and `.repolens/session-memory.md` is unverified handoff markdown.
 - **Shipped today (MCP):** call `get_summary` (tier `standard`), then `get_conventions`, then `recall_longterm` with keywords from the task. Compose them yourself.
 
@@ -24,11 +24,11 @@ A good brief contains: repo overview, relevant files, conventions, prior failed 
 
 Before drafting the plan, read:
 
-- `.repolens/known-constraints.md` (or call `get_conventions` and recall memories of type `Constraint` once that type ships).
-- Memories of type `FailedAttempt` related to the task (planned type — until then, search `recall_longterm` for "tried", "rolled back", "rejected", "failed").
-- Memories with `groundingStatus: Contradicted` — these are warnings.
+- `.repolens/known-constraints.md` when present. Use `get_conventions` for additional repository guidance.
+- Prior attempts found by searching `recall_longterm` for words such as "tried", "rolled back", "rejected" or "failed".
+- Memories with `groundingStatus` set to `CONTRADICTED`. Check the missing anchors before relying on the claim.
 
-If a `FailedAttempt` matches your intended approach, **do not repeat it without understanding why it failed**.
+If a prior attempt matches your intended approach, **understand why it failed before trying again**.
 
 ### 3. Cite when making repo claims
 
@@ -75,7 +75,7 @@ Before the session ends, write a session summary covering:
 
 - What you set out to do.
 - What you actually did, with file references.
-- What you tried and rolled back (these are candidates for `FailedAttempt` memories once that type ships).
+- What you tried and rolled back, why it failed and when to retry.
 - What surprised you (these are friction findings — log them).
 - What you are unsure about (these are hypotheses, not facts).
 - What the next agent should know.
@@ -83,24 +83,15 @@ Before the session ends, write a session summary covering:
 - **Shipped (Round 4):** `repolens remember --file session-summary.md` records the summary in `.repolens/session-memory.md` as agent-provided, unverified workspace markdown. Treat it as a handoff hypothesis until confirmed by files, tests, docs, or human review.
 - **Typed memory graph:** `remember` does not write `.repolens/memory/memory.json`. If you need typed long-term memory today, call `memorize_insight` per finding, with anchors.
 
-### 8. Mark uncertain findings as hypotheses, not facts
+### 8. Mark uncertain findings as hypotheses
 
-Default confidence is `AgentAsserted` (planned `Confidence` enum). To upgrade to `verified_fact`, you need one of:
+Use a [supported memory type](memory-safety.md) and mark uncertainty in `content`. You can also add a `hypothesis` tag. `memorize_insight` accepts neither `hypothesis` nor `verified_fact` as a type.
 
-- A passing test that exercises the claim.
-- A human-confirmed marker in the session summary.
-- Source-code inspection with file + line citation, recorded in the memory's `evidence` field.
+### 9. Require evidence before treating a claim as verified
 
-If you cannot supply one of those, write the memory as type `hypothesis`. This is the single most important rule. **Wrong agent guesses turning into permanent facts is the failure mode this whole tool exists to prevent.**
-
-### 9. Never upgrade agent guesses into verified facts without evidence
-
-Specifically:
-
-- Do not edit an existing `Hypothesis` memory's type to `verified_fact` unless step 8's evidence rule is met.
-- Do not write `confidence: HumanVerified` for a memory the human has not confirmed in writing.
-- Do not paper over a `Contradicted` recall by re-asserting the same memory under a new id. Instead, write a `Contradicts` edge or supersede it with a new memory and state why.
-- Do not use `forget_insight` to silently delete contradicting memories. If you forget, document why in the session summary.
+- Cite a passing test, a written human confirmation or a source file and line number in `content`. Individual memories have no `confidence` or `evidence` field.
+- Investigate a `CONTRADICTED` result before saving a correction. Explain what changed and pass the previous note's full id as `supersedes` in `memorize_insight`.
+- Document any `forget_insight` deletion and the reason for it in the session summary.
 
 ---
 
@@ -114,13 +105,13 @@ Specifically:
 | Re-running grep instead of calling `recall_longterm` | The point of RepoLens is to remember what was already discovered. |
 | Marking session summary as "TODO" or empty | The next agent starts cold, defeating the purpose. |
 | Asserting test results without running tests this session | Stale claims poison memory. |
-| Suppressing a `Contradicted` grounding status | The contradiction is a signal — surface it. |
+| Suppressing a `CONTRADICTED` grounding status | The contradiction is a signal — surface it. |
 
 ## Quick checklist
 
 ```
 [ ] 1. Got brief (or composed one from get_summary / get_conventions / recall_longterm)
-[ ] 2. Read known-constraints + searched FailedAttempt memories
+[ ] 2. Read known-constraints and searched for prior failed attempts
 [ ] 3. Every repo claim cited
 [ ] 4. Wrote a short plan
 [ ] 5. Ran `validate-plan` (warnings only) — or, if not in a RepoLens workspace, walked plan against constraints by hand

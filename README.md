@@ -6,10 +6,12 @@ RepoLens scans a repository, flags things worth knowing (unused files, files eve
 
 ## Try it (about 5 minutes)
 
-Needs Rust 1.88 or newer (`rustup update stable`).
+**v0.2.0** is the first tagged GitHub source release. Earlier builds used the untagged workspace version `0.1.0`. See the [changelog](CHANGELOG.md) for upgrade notes.
+
+Build the `repolens` binary with Rust 1.88 or newer (`rustup update stable`).
 
 ```sh
-cargo install --git https://github.com/frankxue831/repolens-kit repolens-cli
+cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.0 repolens-cli
 cd your-repo
 repolens scan --root .
 repolens init
@@ -178,13 +180,14 @@ and `returnedEdges` count the result. `truncated` is true if anything was
 left out. All edges between selected files remain in pack order. A dense
 graph can still return many edges. The node limit sets no byte or token budget.
 
-## What works today, and what doesn't yet
+## What ships in v0.2.0
 
-- **Works:** scan and findings, `init` drafts, the typed memory store (5 types), where unused memories fade over time, `brief`, `validate-plan` (warnings only), `remember` (markdown handoff), `eval` scaffolding, and the 26 MCP tools.
-- **Partly:** grounding checks that the files a memory points to still exist. If one was edited since the note was saved, recall says so, but the note stays `Confirmed`.
-- **Not yet (planned):** failed-attempt memories, and a confidence label that separates checked facts from agent guesses.
+- `scan` builds a local pack. `findings` shows potential issues and their evidence. `init` drafts workspace files for review.
+- The CLI and MCP share five memory types. Recall checks optional anchors against a scan pack. `state` inventories packs, typed memory and session handoffs.
+- `brief --task` matches words in your task to files and saved notes. `validate-plan` issues warnings. `remember --file` saves a Markdown handoff. `eval list` and `eval start` help you set up manual evaluations.
+- `mcp` exposes 26 tools over standard input and output.
 
-Details: [`docs/philosophy/07-current-state-vs-direction.md`](docs/philosophy/07-current-state-vs-direction.md).
+See [current behavior and future directions](docs/philosophy/07-current-state-vs-direction.md) for the details.
 
 ## The problem
 
@@ -224,25 +227,21 @@ RepoLens is for the human-in-the-loop running those agents — and for the agent
 |  | grep / ripgrep | IDE search | RAG (embeddings) | Project docs | RepoLens |
 |---|---|---|---|---|---|
 | Cross-session memory | No | No | Indirect | If maintained | **Yes** (typed, decaying) |
-| Knows what was tried and failed | No | No | No | Rarely | **Not yet (planned)** |
-| Distinguishes facts from guesses | No | No | No | No | **Not yet (planned)** |
-| Checks claims against current files | No | No | No | Often stale | **Partly** (anchored files must still exist; edits are flagged, not judged) |
+| Dedicated memory type for failed attempts | No | No | No | Rarely | No |
+| Per-memory confidence labels | No | No | No | No | No |
+| Checks file anchors | No | No | No | Often stale | **Yes** (against a scan pack) |
 | Built for agent-shaped queries | No | No | Partially | No | **Yes** (MCP) |
 | Designed to be wrong, then corrected | n/a | n/a | No | n/a | **Yes** (decay + supersedes + contradicts) |
 
-RepoLens is closer to **a notebook the team and the agents share** than to any of the above. It records what was learned, who/what verified it, and how confident to be — and it lets that knowledge age and be contradicted.
-
 ## Memory safety rules
 
-Memory is the highest-risk surface in any agent-facing tool. Wrong agent guesses must not become permanent facts. The contract:
+1. **Record the evidence.** Include a test name, source location or human confirmation in the note. `importance` affects ranking and visibility. The `confidence` on an MCP response describes the response as a whole.
+2. **Add anchors when possible.** Anchors are optional. Without a checkable anchor, [`recall_longterm`](crates/repolens-mcp/src/tools/memory.rs) returns `UNCHECKED`. Without a usable pack, file anchors are `UNVERIFIABLE`.
+3. **Rescan after edits.** A missing file path such as `src/main.rs` gives `CONTRADICTED` and appears in `missingAnchors`. If all anchors still resolve, the note stays `CONFIRMED` even if a file changed. CLI recall prints detected edits and MCP lists them in `changedAnchors`. Review the claim before relying on it.
+4. **Preserve corrections.** Use `supersedes` in `memorize_insight` to link a correction to an older note. Notes targeted by `Supersedes` or `Contradicts` edges [fade faster](crates/repolens-memory/src/decay.rs).
+5. **Review draft constraints.** Promote checked drafts from `D-NNN` to `C-NNN` in `.repolens/known-constraints.md` for `validate-plan`.
 
-1. **Default to `AgentAsserted`.** Anything an agent writes without grounding is a hypothesis, not a fact. *(`Confidence` enum is planned for v0.1; the current implementation uses an `importance: f32` weighted score.)*
-2. **Anchors are required for high-confidence memories.** A `verified_fact` with no anchor is rejected at the API. *(Planned for v0.1.)*
-3. **Grounding is checked at recall.** [`recall_longterm`](crates/repolens-mcp/src/tools/memory.rs) checks anchors against the available scan pack and returns `CONFIRMED` / `CONTRADICTED` / `UNVERIFIABLE` / `UNCHECKED` per memory. A file path that was deleted or renamed (and rescanned) gives `CONTRADICTED` with `missingAnchors`. Editing a file that still resolves keeps `CONFIRMED`: CLI recall prints a change note, and MCP lists the path in that result's `changedAnchors`. A missing path is not also listed as changed.
-4. **Contradictions speed up fading.** A memory on the losing side of a `Contradicts` or `Supersedes` edge fades faster ([`crates/repolens-memory/src/decay.rs`](crates/repolens-memory/src/decay.rs)).
-5. **Humans confirm constraints.** Constraints (planned type) require a human-verified flag before they bind plan validation.
-
-Full model: [`docs/memory-safety.md`](docs/memory-safety.md).
+See [memory safety](docs/memory-safety.md) for the supported fields, retention rules and proposed safeguards.
 
 ## Limitations
 
@@ -257,17 +256,11 @@ Full model: [`docs/memory-safety.md`](docs/memory-safety.md).
 - **`repolens validate-plan` is warnings only.** A clean lint output does **not** prove the plan is valid; checks are deterministic regex/substring heuristics with intentional false negatives. The command is a guardrail, not a replacement for tests or human review.
 - **`repolens remember --file` is workspace-markdown only today.** It prepends an unverified agent handoff to `.repolens/session-memory.md`; it does not write `.repolens/memory/memory.json` or the typed memory graph.
 - **`repolens brief` is workspace-driven today.** It composes `.repolens/` files into a deterministic markdown brief and adds a `## Runtime Freshness` section that reads `.repolens/session.json` and the git HEAD to surface the authoritative active pack and warn when `repo-overview.md` cites a stale pack id; with `--task`, it also lists files from the latest scan and saved notes that share words with the task (matched by name, not by meaning). It does not call MCP tools or use an LLM.
-- **Some memory types (`Hypothesis` / `Constraint` / `FailedAttempt` / `FrictionFinding`) are planned, not shipped.**
 - **No CI integration of the eval suite yet.** Eval is a contributor-discipline today, not a build gate.
 
 ## Roadmap
 
-- **v0.1 — Agent legibility & memory safety.** `repolens init` ✓ shipped. `repolens brief --task` ✓ shipped (matches the task to files and saved notes by name). `repolens remember --file` ✓ shipped (workspace-markdown only). `repolens eval list` / `repolens eval start` ✓ shipped (scaffolding only). `repolens validate-plan` ✓ shipped (warnings only). `repolens state` ✓ shipped (read-only local inventory of persistence surfaces). New memory types and `Confidence` enum, friction-log primitive, and eval rollup remain v0.1 targets.
-- **v0.2 — Cross-session continuity at scale.** Session ID on memory entries, friction-tag aggregation across runs, tested behavior at 10k+ memories.
-- **v0.3 — Plan-validation maturity.** Stronger constraint matching, lockstep tests, telemetry on constraint hits.
-- **Beyond.** Multi-repo memory, on-scan grounding, absence-as-signal grounding.
-
-Canonical "shipped vs direction" table: [`docs/philosophy/07-current-state-vs-direction.md`](docs/philosophy/07-current-state-vs-direction.md).
+Future work includes dedicated memory types for failed attempts and hypotheses, per-memory confidence, and aggregation of friction reports across sessions. Larger-scale testing with 10,000 or more notes, stronger plan validation and evaluation summaries are still open goals. These proposals have no scheduled release.
 
 ## Build & run
 

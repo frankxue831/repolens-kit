@@ -2,9 +2,8 @@
 Template: current-agent-brief.md
 Lives at:  .repolens/current-agent-brief.md (after `repolens init`)
 Purpose:   The preflight document an agent reads BEFORE it starts a task.
-           Overwritten by each `repolens brief --task "<x>"` (planned v0.1).
-Today:     Compose by hand from MCP `get_summary` + `get_conventions` + `recall_longterm`.
-Owner:     Generated; do not edit by hand (your edits will be overwritten next brief).
+           Run `repolens brief --task "<task>"` to replace this outline with a generated brief.
+           Add `--stdout` to preview the brief without replacing this file.
 -->
 
 # Current Agent Brief
@@ -86,4 +85,4 @@ cargo run -- scan --root .
 
 ---
 
-_To regenerate: `repolens brief --task "<task>"` (planned v0.1). Today: re-run MCP `get_summary` + `get_conventions` + `recall_longterm` and update sections 1–11 by hand._
+_Run `repolens brief --task "<task>"` to regenerate the brief from local workspace files. Save any edits elsewhere first._

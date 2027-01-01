@@ -1331,7 +1331,7 @@ fn finish_returns_stored_report_when_active_is_locked() {
         .unwrap();
         remove_file_if_exists(RepoStoragePaths::bootstrap_current_path(&repo_root));
         remove_file_if_exists(active_path);
-        active_file.unlock().unwrap();
+        FileExt::unlock(&active_file).unwrap();
     });
     locked_rx.recv().unwrap();
 
@@ -1401,7 +1401,7 @@ fn finish_retries_when_terminal_report_is_temporarily_empty() {
         fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
         remove_file_if_exists(RepoStoragePaths::bootstrap_current_path(&repo_root));
         remove_file_if_exists(active_path);
-        active_file.unlock().unwrap();
+        FileExt::unlock(&active_file).unwrap();
     });
     empty_report_rx.recv().unwrap();
 
