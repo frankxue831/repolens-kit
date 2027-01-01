@@ -6,12 +6,12 @@ RepoLens scans a repository, flags things worth knowing (unused files, files eve
 
 ## Try it (about 5 minutes)
 
-**v0.2.2** updates locked dependencies and adds automated checks for Rust 1.88 compatibility and dependency advisories. Existing v0.2.1 scan packs and memories need no migration. See the [changelog](CHANGELOG.md) for details.
+**v0.2.3** updates the MCP server and gives Wiki search a separate index so you can switch back to v0.2.2. Existing scan packs and memories need no migration or rescan. See [Wiki upgrades and rollback](#wiki-upgrades-and-rollback) and the [changelog](CHANGELOG.md).
 
 Build the `repolens` binary with Rust 1.88 or newer (`rustup update stable`).
 
 ```sh
-cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.2 repolens-cli
+cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.3 repolens-cli
 cd your-repo
 repolens scan --root .
 repolens init
@@ -180,7 +180,7 @@ and `returnedEdges` count the result. `truncated` is true if anything was
 left out. All edges between selected files remain in pack order. A dense
 graph can still return many edges. The node limit sets no byte or token budget.
 
-## What ships in v0.2.2
+## What ships in v0.2.3
 
 - `scan` builds a local pack. `findings` shows potential issues and their evidence. `init` drafts workspace files for review.
 - The CLI and MCP share five memory types. Recall checks optional anchors against a scan pack. `state` inventories packs, typed memory and session handoffs.
@@ -188,6 +188,23 @@ graph can still return many edges. The node limit sets no byte or token budget.
 - `mcp` exposes 26 tools over standard input and output.
 
 See [current behavior and future directions](docs/philosophy/07-current-state-vs-direction.md) for the details.
+
+### Wiki upgrades and rollback
+
+On first use, v0.2.3 builds `.repolens/wiki/.tantivy-v7/` from your existing
+`wiki-index.json` and Markdown articles. It leaves the v0.2.2 search cache
+in `.repolens/wiki/.tantivy/` intact. Both versions share the same articles
+and metadata.
+
+To roll back, rerun the install command above with `--tag v0.2.2`. Restart
+your MCP server after switching versions. If you added, edited or deleted
+articles with the other version, refresh the cache once with the version
+you return to. Run this from each affected repository's root, whether
+you switch back to v0.2.2 or forward to v0.2.3.
+
+```sh
+repolens wiki rebuild-index --root .
+```
 
 ## The problem
 

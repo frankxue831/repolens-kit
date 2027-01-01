@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "fs4 0.8.4",
@@ -2735,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "gix",
@@ -2783,7 +2783,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-extract"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "criterion",
  "insta",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-mcp"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "insta",
@@ -2828,7 +2828,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-memory"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "fs4 0.8.4",
@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-profile"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "repolens-core",
  "rust_decimal",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "repolens-wiki"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "fs4 0.8.4",
