@@ -1567,22 +1567,16 @@ mod tests {
 
         let config_path = root.join(".git/config");
         let config_bytes = fs::read(&config_path).unwrap();
-        // A missing worktree makes status fail while commits and the index remain readable.
-        let missing_worktree = root.join(".git/missing-fixture-worktree");
-        git(
-            root,
-            &[
-                "config",
-                "core.worktree",
-                missing_worktree.to_str().unwrap(),
-            ],
-        );
+        // gix can disregard a missing worktree when it cannot verify ownership.
+        // HEAD resolves to .git/HEAD, an owned file that status cannot walk as a directory.
+        git(root, &["config", "core.worktree", "HEAD"]);
         assert_eq!(
             repolens_core::git::head_commit(root).as_deref(),
             Some(head.as_str())
         );
         assert!(repolens_core::git::is_commit_reachable(root, &head));
         let repo = gix::open(root).unwrap();
+        assert!(repo.workdir().is_some_and(Path::is_file));
         let tree = repo.head_commit().unwrap().tree().unwrap();
         assert!(repo
             .diff_tree_to_tree(Some(&tree), Some(&tree), None)

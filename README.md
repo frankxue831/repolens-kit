@@ -8,7 +8,8 @@ RepoLens scans a repository, flags things worth knowing (unused files, files eve
 
 **v0.2.3** updates the MCP server and gives Wiki search a separate index so you can switch back to v0.2.2. Existing scan packs and memories need no migration or rescan. See [Wiki upgrades and rollback](#wiki-upgrades-and-rollback) and the [changelog](CHANGELOG.md).
 
-Build the `repolens` binary with Rust 1.88 or newer (`rustup update stable`).
+The v0.2.3 install below requires Rust 1.88 or newer. Building from `main`
+requires Rust 1.95 or newer (`rustup update stable`).
 
 ```sh
 cargo install --locked --git https://github.com/frankxue831/repolens-kit --tag v0.2.3 repolens-cli

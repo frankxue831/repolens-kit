@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.2.3"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.95"
 license = "MIT"
 description = "Repository scanning and typed, decaying memory for AI coding agents, served over MCP"
 repository = "https://github.com/frankxue831/repolens-kit"
@@ -45,7 +45,7 @@ repolens-profile = { path = "crates/repolens-profile" }
 repolens-memory = { path = "crates/repolens-memory" }
 repolens-wiki = { path = "crates/repolens-wiki" }
 yaml_serde = "0.10.7"
-gix = { version = "0.81", default-features = false, features = ["max-performance-safe", "sha1", "status"] }
+gix = { version = "0.91", default-features = false, features = ["max-performance", "sha1", "status"] }
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 rmcp = { version = "3.17.1", default-features = false, features = ["server", "macros", "transport-io"] }

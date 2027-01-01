@@ -161,7 +161,7 @@ jobs:
     timeout-minutes: 15
     env:
       # Match workspace.package.rust-version even if a rust-toolchain file is added.
-      RUSTUP_TOOLCHAIN: "1.88.0"
+      RUSTUP_TOOLCHAIN: "1.95.0"
     steps:
       - uses: actions/checkout@v6
         with:
