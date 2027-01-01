@@ -1,0 +1,60 @@
+name: Dependency audit
+
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - 'deny.toml'
+      - 'scripts/audit-dependencies.py'
+      - '.github/workflows/dependency-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - 'deny.toml'
+      - 'scripts/audit-dependencies.py'
+      - '.github/workflows/dependency-audit.yml'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          version=0.20.2
+          archive="cargo-deny-$version-x86_64-unknown-linux-musl"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$archive.tar.gz" \
+            -o "$archive.tar.gz"
+          echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $archive.tar.gz" | sha256sum --check
+          tar -xzf "$archive.tar.gz" "$archive/cargo-deny"
+          echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
+
+      - name: Check advisories, yanked crates and sources
+        env:
+          # Fetch fresh registry and RustSec data even if Cargo.lock is unchanged.
+          CARGO_HOME: ${{ runner.temp }}/audit-cargo
+        run: python3 scripts/audit-dependencies.py

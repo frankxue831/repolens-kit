@@ -26,6 +26,25 @@ Snapshot tests use [insta](https://insta.rs). If you change output on purpose, r
 
 If you change anything under `docs/` or `fixtures/`, also run `bash scripts/verify-all.sh`, which runs the same doc-canon and fixture checks as the Doc Canon CI job. If you change `scripts/verify-doc-canon.sh` itself, also run `bash scripts/test-verify-doc-canon.sh`. These scripts need bash 4 or newer and Ruby. macOS ships bash 3.2, so install a newer bash first, for example with `brew install bash`.
 
+## Dependency audits
+
+For dependency changes and before a release, run the audit online with Python 3.11+
+and the same cargo-deny version as CI.
+
+```sh
+cargo install --locked cargo-deny --version 0.20.2
+python3 scripts/audit-dependencies.py
+```
+
+CI also runs this check weekly and on manual dispatch. Review soundness and
+maintenance warnings for the affected features and platforms. Unapproved
+vulnerabilities, yanked crates, registry lookup failures and unexpected Git or
+registry sources fail the check.
+
+The temporary exception for [RUSTSEC-2026-0462](https://rustsec.org/advisories/RUSTSEC-2026-0462.html)
+expires on 2027-04-01 UTC. Reassess it before changing rmcp or its transports.
+Remove the exception and its guard when moving to a fixed version.
+
 ## Pull request guidelines
 
 - Keep each PR focused on one change, and link the issue it addresses.
