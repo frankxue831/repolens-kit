@@ -13,7 +13,7 @@
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use std::path::{Path, PathBuf};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use repolens_app::discover::{list_pack_dirs, resolve_pack_ref};
 use repolens_app::summary::{SummaryMemoryTier, SummaryService};
@@ -23,6 +23,7 @@ use repolens_core::model::evidence::{
 use repolens_core::session::SessionStore;
 use repolens_core::storage::RepoStoragePaths;
 
+use crate::out::{char_columns, columns};
 use crate::resolve_root_from;
 use crate::OutputFormat;
 
@@ -347,7 +348,9 @@ fn render_findings_plain(pack_id: &str, findings: &[EvidenceFinding]) -> String 
         }
     }
     if !p.info.is_empty() {
-        let _ = writeln!(out);
+        if !p.flagged.is_empty() {
+            let _ = writeln!(out);
+        }
         let _ = writeln!(out, "Also noted, no action needed:");
         for line in p.info.iter().flatten() {
             let _ = writeln!(out, "{line}");
@@ -412,33 +415,40 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 /// default line fits in 80 columns.
 const PLAIN_TEXT_WIDTH: usize = 80 - 8;
 
-/// Fit `path` into `room` columns by dropping leading directories
-/// (`…/src/error.rs`). `None` when even the file name doesn't fit: a path
-/// is never cut mid-name.
+/// Prefer whole path components (`…/src/error.rs`). For a long filename,
+/// keep its suffix and extension (`…error.rs`) after the ellipsis.
 fn fit_path(path: &str, room: usize) -> Option<String> {
-    if cols(path) <= room {
+    if columns(path) <= room {
         return Some(path.to_string());
     }
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len())
-        .map(|start| format!("…/{}", parts[start..].join("/")))
-        .find(|tail| cols(tail) <= room)
+    let mut left = room.checked_sub(char_columns('…'))?;
+    let mut start = path.len();
+    for (i, c) in path.char_indices().rev() {
+        let Some(rest) = left.checked_sub(char_columns(c)) else {
+            break;
+        };
+        left = rest;
+        start = i;
+    }
+    // Skip any partial folder at the start of the suffix that fits.
+    let suffix = &path[start..];
+    let tail = &suffix[suffix.find('/').unwrap_or(0)..];
+    (!tail.is_empty()).then(|| format!("…{tail}"))
 }
 
 /// Cut `s` to `width` columns at a word boundary, ending in "…" when
 /// shortened.
 fn fit_line(s: String, width: usize) -> String {
-    if cols(&s) <= width {
+    if columns(&s) <= width {
         return s;
     }
-    // Keep as many characters as fit in `width - 1` columns (room for
-    // the "…"), then back up to the last space.
-    let budget = width.saturating_sub(1);
+    // Reserve the ellipsis, then back up to the last space.
+    let budget = width.saturating_sub(char_columns('…'));
     let chars: Vec<char> = s.chars().collect();
     let mut used = 0;
     let mut keep = 0;
     for c in &chars {
-        let w = UnicodeWidthChar::width(*c).unwrap_or(0);
+        let w = char_columns(*c);
         if used + w > budget {
             break;
         }
@@ -466,10 +476,9 @@ pub(crate) fn cols(s: &str) -> usize {
 }
 
 /// "{head}{path}{tail}" with the path shortened so the whole fits `width`.
-/// When even the file name doesn't fit, the example is dropped: `head`
-/// without its trailing ", e.g. " / ": ".
+/// If there is no room for a suffix, drop the example and its separator.
 fn with_path(head: &str, path: &str, tail: &str, width: usize) -> String {
-    let fixed = cols(head) + cols(tail);
+    let fixed = columns(head) + columns(tail);
     let room = width.saturating_sub(fixed);
     match fit_path(path, room) {
         Some(p) => fit_line(format!("{head}{p}{tail}"), width),
@@ -779,6 +788,17 @@ mod tests {
 
     const PY_NOTE: &str = "Python: imports read; cross-file calls and types not yet";
 
+    #[test]
+    fn only_separate_also_noted_with_a_blank_line_after_flagged_rows() {
+        let out = render_findings_plain("p", &[sample_finding()]);
+        assert!(out.contains("found nothing to flag.\nAlso noted,"), "{out}");
+
+        let mut flagged = sample_finding();
+        flagged.severity = FindingSeverity::High;
+        let out = render_findings_plain("p", &[flagged, sample_finding()]);
+        assert!(out.contains("was found\n\nAlso noted,"), "{out}");
+    }
+
     /// #32: the coverage note is not a finding row and not counted; it
     /// sits once below the rows.
     #[test]
@@ -966,24 +986,52 @@ mod tests {
         assert_eq!(fit_line("short".to_string(), 13), "short");
     }
 
-    /// #32: a path is never cut mid-name; an example that doesn't fit is
-    /// dropped instead (ManimSimpleRender's "…proxy_pattern_scene.py").
     #[test]
-    fn with_path_never_cuts_a_file_name() {
+    fn with_path_prefers_whole_components_then_keeps_the_filename_suffix() {
         let out = with_path(
             "Some files may be unused (imports only): 8, e.g. ",
             "explainer/scenes/very_long_proxy_pattern_scene.py",
             "",
             72,
         );
-        assert_eq!(out, "Some files may be unused (imports only): 8");
-        let out = with_path(
-            "8 widely imported files, e.g. ",
-            "a/b/c/src/sm4/scalar.rs",
-            " (11)",
-            50,
+        assert_eq!(
+            out,
+            "Some files may be unused (imports only): 8, e.g. …roxy_pattern_scene.py"
         );
-        assert_eq!(out, "8 widely imported files, e.g. …/sm4/scalar.rs (11)");
+
+        let head = "8 widely imported files, e.g. ";
+        let path = "a/b/c/src/sm4/scalar.rs";
+        assert_eq!(
+            with_path(head, path, " (11)", 51),
+            format!("{head}…/sm4/scalar.rs (11)")
+        );
+        assert_eq!(
+            with_path(head, path, " (11)", 50),
+            format!("{head}…/scalar.rs (11)")
+        );
+    }
+
+    #[test]
+    fn plain_row_keeps_a_wide_suffix_and_count_within_80_columns() {
+        // The label, sentence and count leave 43 columns for the path.
+        let suffix = format!("{}……工具.rs", "文".repeat(15));
+        for (prefix, marker) in [("甲", "甲"), ("甲乙", "…")] {
+            let f = fan_in_finding(json!({
+                "sample": [{"path": format!("{prefix}{suffix}"), "inboundEdges": 11}]
+            }));
+            let out = render_findings_plain("p", &[f]);
+            assert!(
+                out.contains(&format!(
+                    "  Info  1 widely imported file: {marker}{suffix} (11)\n"
+                )),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_line_counts_existing_ellipses_and_the_truncation_marker() {
+        assert_eq!(fit_line("a……bcdef".to_string(), 8), "a……b…");
     }
 
     fn orphan_finding(count: serde_json::Value, sample: &[&str]) -> EvidenceFinding {

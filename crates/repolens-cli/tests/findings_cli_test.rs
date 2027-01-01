@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use unicode_width::UnicodeWidthStr;
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_repolens")
@@ -371,17 +372,22 @@ fn default_findings_lines_fit_80_columns() {
 
     let text = findings(root, &[]);
     for line in text.lines() {
-        assert!(
-            line.chars().count() <= 80,
-            "{} columns: {line:?}\n{text}",
-            line.chars().count()
-        );
+        let columns = line.width() + line.matches('…').count();
+        assert!(columns <= 80, "{columns} columns: {line:?}\n{text}");
     }
     assert!(text.contains("widely imported file"), "{text}");
     assert!(
         text.contains("Some files may be unused (imports only)"),
         "{text}"
     );
+    assert!(text.contains("source_file_name.rs"), "{text}");
+    for args in [["--json"], ["--verbose"]] {
+        let full = findings(root, &args);
+        assert!(
+            full.contains("an_unused_and_very_long_orphaned_source_file_name.rs"),
+            "{full}"
+        );
+    }
 }
 
 /// A large cycle wholly inside one crate is ordinary module structure and is
