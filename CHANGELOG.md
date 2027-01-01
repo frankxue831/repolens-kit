@@ -4,6 +4,14 @@ RepoLens is pre-1.0. Review the upgrade notes before switching versions.
 
 ## [Unreleased]
 
+### Wiki search
+
+- Tantivy 0.27 rebuilds the search cache in `.repolens/wiki/.tantivy-v7/` on
+  first use. It leaves the `.tantivy/` cache used by v0.2.2 and earlier intact.
+  Both versions use the same Markdown articles and Wiki metadata. If you switch
+  back to either version after editing articles in the other, run
+  `repolens wiki rebuild-index` with the version you are returning to.
+
 ## [0.2.2] - 2027-01-01
 
 ### Dependencies

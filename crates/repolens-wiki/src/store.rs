@@ -50,10 +50,21 @@ impl WikiStore {
     /// Returns an empty index (via [`empty_index`]) if the file does not exist
     /// or cannot be parsed.
     pub fn load_index(repo_root: &Path) -> Result<WikiIndex> {
+        match Self::load_index_for_rebuild(repo_root) {
+            Err(e) if e.is::<serde_json::Error>() => {
+                warn!(error = %e, "Wiki index file corrupt or unparseable, returning empty index");
+                Ok(empty_index())
+            }
+            other => other,
+        }
+    }
+
+    /// Rebuilding the search cache must not turn a parse error into an empty index.
+    pub fn load_index_for_rebuild(repo_root: &Path) -> Result<WikiIndex> {
         let path = index_file(repo_root);
         debug!(path = %path.display(), "Loading wiki index");
 
-        if !path.exists() {
+        if !path.try_exists()? {
             info!(path = %path.display(), "Wiki index file not found, returning empty index");
             return Ok(empty_index());
         }
@@ -61,29 +72,19 @@ impl WikiStore {
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("Failed to read wiki index file: {}", path.display()))?;
 
-        match serde_json::from_str::<WikiIndex>(&raw) {
-            Ok(index) => {
-                for article in &index.articles {
-                    validate_relative_subpath(&article.path).with_context(|| {
-                        format!("invalid article path for {}: {}", article.id, article.path)
-                    })?;
-                }
-                info!(
-                    path = %path.display(),
-                    articles = index.articles.len(),
-                    "Loaded wiki index"
-                );
-                Ok(index)
-            }
-            Err(e) => {
-                warn!(
-                    path = %path.display(),
-                    error = %e,
-                    "Wiki index file corrupt or unparseable, returning empty index"
-                );
-                Ok(empty_index())
-            }
+        let index = serde_json::from_str::<WikiIndex>(&raw)
+            .with_context(|| format!("Failed to parse wiki index file: {}", path.display()))?;
+        for article in &index.articles {
+            validate_relative_subpath(&article.path).with_context(|| {
+                format!("invalid article path for {}: {}", article.id, article.path)
+            })?;
         }
+        info!(
+            path = %path.display(),
+            articles = index.articles.len(),
+            "Loaded wiki index"
+        );
+        Ok(index)
     }
 
     /// Save the wiki index to disk atomically.

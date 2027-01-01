@@ -621,7 +621,7 @@ fn run_wiki_rebuild_index(args: WikiRootArgs) -> Result<()> {
         None => resolve_root()?,
     };
 
-    let index = repolens_wiki::store::WikiStore::load_index(&root)?;
+    let index = repolens_wiki::store::WikiStore::load_index_for_rebuild(&root)?;
     let tantivy = repolens_wiki::index::WikiSearchIndex::open(&root)?;
     tantivy.rebuild(&index, &root)?;
 

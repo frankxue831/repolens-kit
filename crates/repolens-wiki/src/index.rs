@@ -2,12 +2,12 @@
 //!
 //! Provides full-text search with English stemming, field boosts, and a custom
 //! path tokenizer for code anchors. The index is stored at
-//! `.repolens/wiki/.tantivy/` inside the repo root.
+//! `.repolens/wiki/.tantivy-v7/` inside the repo root.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::{
@@ -20,6 +20,9 @@ use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Te
 use tracing::{debug, info, warn};
 
 use repolens_core::model::wiki::{WikiArticle, WikiIndex};
+use repolens_core::path_safety::resolve_subpath_for_create;
+
+use crate::store::WikiStore;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -153,8 +156,11 @@ fn register_tokenizers(index: &Index) {
 // Index directory
 // ---------------------------------------------------------------------------
 
-fn tantivy_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join(".repolens").join("wiki").join(".tantivy")
+fn tantivy_dir(repo_root: &Path) -> Result<PathBuf> {
+    Ok(resolve_subpath_for_create(
+        repo_root,
+        ".repolens/wiki/.tantivy-v7",
+    )?)
 }
 
 // ---------------------------------------------------------------------------
@@ -169,89 +175,64 @@ pub struct WikiSearchIndex {
 }
 
 impl WikiSearchIndex {
-    /// Open (or create) the on-disk tantivy index at `.repolens/wiki/.tantivy/`.
-    ///
-    /// If the existing index is corrupt, it is deleted and recreated.
+    /// Use a separate cache because older RepoLens releases cannot read format 7.
     pub fn open(repo_root: &Path) -> Result<Self> {
-        let dir = tantivy_dir(repo_root);
-        let (schema, fields) = build_schema();
-        let mut needs_rebuild = false;
-
-        let index = if dir.exists() {
-            match Index::open_in_dir(&dir) {
-                Ok(idx) => {
-                    debug!(path = %dir.display(), "Opened existing tantivy index");
-                    idx
-                }
-                Err(e) => {
-                    warn!(
-                        path = %dir.display(),
-                        error = %e,
-                        "Tantivy index corrupt, deleting and recreating"
-                    );
-                    fs::remove_dir_all(&dir).with_context(|| {
-                        format!("Failed to remove corrupt tantivy index: {}", dir.display())
-                    })?;
-                    fs::create_dir_all(&dir).with_context(|| {
-                        format!("Failed to create tantivy directory: {}", dir.display())
-                    })?;
-                    needs_rebuild = true;
-                    Index::create_in_dir(&dir, schema.clone())
-                        .context("Failed to create tantivy index")?
-                }
-            }
-        } else {
-            fs::create_dir_all(&dir).with_context(|| {
-                format!("Failed to create tantivy directory: {}", dir.display())
-            })?;
-            info!(path = %dir.display(), "Creating new tantivy index");
-            needs_rebuild = true;
-            Index::create_in_dir(&dir, schema.clone()).context("Failed to create tantivy index")?
-        };
-
-        register_tokenizers(&index);
-
-        let reader = index
-            .reader_builder()
-            .reload_policy(ReloadPolicy::Manual)
-            .try_into()
-            .context("Failed to create tantivy reader")?;
-
-        let search_index = Self {
-            index,
-            reader,
-            fields,
-        };
-
-        if needs_rebuild {
-            match crate::store::WikiStore::load_index(repo_root) {
-                Ok(wiki_index) if !wiki_index.articles.is_empty() => {
-                    info!(
-                        articles = wiki_index.articles.len(),
-                        "Rebuilding tantivy index from existing wiki content"
-                    );
-                    search_index.rebuild(&wiki_index, repo_root)?;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    debug!(
-                        path = %repo_root.display(),
-                        error = %e,
-                        "Skipping tantivy rebuild because wiki index is unavailable"
-                    );
-                }
+        let dir = tantivy_dir(repo_root)?;
+        let exists = dir.try_exists()?;
+        if exists {
+            ensure!(
+                dir.is_dir() && !dir.is_symlink(),
+                "Expected a wiki search cache directory"
+            );
+            match Self::open_existing(&dir) {
+                Ok(index) => return Ok(index),
+                Err(e) => warn!(error = %e, "Rebuilding unreadable wiki search cache"),
             }
         }
 
-        Ok(search_index)
+        // Publish only a complete index. A failed rebuild must be retried on next open.
+        let wiki = WikiStore::load_index_for_rebuild(repo_root)?;
+        let parent = dir.parent().context("Missing wiki search cache parent")?;
+        fs::create_dir_all(parent)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".tantivy-build-")
+            .tempdir_in(parent)?;
+        {
+            let (schema, fields) = build_schema();
+            let index = Index::create_in_dir(staging.path(), schema)?;
+            let cache = Self::from_index(index, fields)?;
+            if !wiki.articles.is_empty() {
+                cache.rebuild(&wiki, repo_root)?;
+            }
+        }
+
+        if exists {
+            // Keep the old directory intact in case it contains unrelated files.
+            let backup = parent.join(format!(".tantivy-unreadable-{}", uuid::Uuid::new_v4()));
+            fs::rename(&dir, &backup)?;
+            warn!(path = %backup.display(), "Saved unreadable wiki search cache");
+        }
+        fs::rename(staging.path(), &dir).context("Failed to publish wiki search cache")?;
+        // The former staging path is free for reuse and no longer ours to clean up.
+        let _ = staging.keep();
+        Self::open_existing(&dir)
+    }
+
+    fn open_existing(dir: &Path) -> Result<Self> {
+        let (schema, fields) = build_schema();
+        let index = Index::open_in_dir(dir)?;
+        ensure!(index.schema() == schema, "Unexpected wiki search schema");
+        Self::from_index(index, fields)
     }
 
     /// Create an in-RAM index for testing.
     pub fn open_in_ram() -> Result<Self> {
         let (schema, fields) = build_schema();
-        let index = Index::create_in_ram(schema.clone());
-        register_tokenizers(&index);
+        Self::from_index(Index::create_in_ram(schema), fields)
+    }
 
+    fn from_index(index: Index, fields: WikiFields) -> Result<Self> {
+        register_tokenizers(&index);
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
@@ -273,23 +254,11 @@ impl WikiSearchIndex {
             .writer(WRITER_HEAP_SIZE_BULK)
             .context("Failed to create tantivy writer")?;
 
+        // Delete and replace in one commit so a read failure preserves the prior search results.
         writer.delete_all_documents()?;
-        writer.commit()?;
-
-        let mut skipped = 0usize;
         for article in &wiki_index.articles {
-            let body = match crate::store::WikiStore::read_article(repo_root, article) {
-                Ok(b) => b,
-                Err(e) => {
-                    warn!(
-                        article_id = %article.id,
-                        error = %e,
-                        "Failed to read article body during rebuild, skipping"
-                    );
-                    skipped += 1;
-                    continue;
-                }
-            };
+            let body = WikiStore::read_article(repo_root, article)
+                .with_context(|| format!("Failed to index wiki article {}", article.id))?;
             add_article_doc(&mut writer, &self.fields, article, &body)?;
         }
 
@@ -297,7 +266,7 @@ impl WikiSearchIndex {
         self.reader.reload()?;
         info!(
             articles = wiki_index.articles.len(),
-            skipped, "Rebuilt tantivy index"
+            "Rebuilt tantivy index"
         );
         Ok(())
     }
@@ -381,7 +350,7 @@ impl WikiSearchIndex {
             .with_context(|| format!("Failed to parse query: {}", effective_query))?;
 
         let top_docs = searcher
-            .search(&query, &TopDocs::with_limit(limit))
+            .search(&query, &TopDocs::with_limit(limit).order_by_score())
             .context("Tantivy search failed")?;
 
         let mut results = Vec::with_capacity(top_docs.len());
@@ -690,10 +659,7 @@ mod tests {
         assert_eq!(results[0].article_id, "mw-article");
     }
 
-    #[test]
-    fn open_rebuilds_existing_wiki_when_cache_missing() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
+    fn write_wiki(root: &Path) -> WikiIndex {
         let article = make_article(
             "existing-article",
             "Authentication Overview",
@@ -708,24 +674,101 @@ mod tests {
             updated_at: OffsetDateTime::now_utc(),
             articles: vec![article.clone()],
         };
-        crate::store::WikiStore::save_index(root, &wiki_index).unwrap();
-        crate::store::WikiStore::write_article(
+        WikiStore::save_index(root, &wiki_index).unwrap();
+        WikiStore::write_article(
             root,
             &article,
             "Detailed body about authentication flows and tokens.",
         )
         .unwrap();
 
-        let tantivy_dir = root.join(".repolens").join("wiki").join(".tantivy");
-        assert!(
-            !tantivy_dir.exists(),
-            "test setup should start without tantivy cache"
-        );
+        wiki_index
+    }
+
+    #[test]
+    fn first_open_indexes_existing_bodies_and_preserves_the_legacy_cache() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let article = &write_wiki(root).articles[0];
+        let wiki = root.join(".repolens/wiki");
+        let markdown = fs::read(wiki.join(&article.path)).unwrap();
+        let metadata = fs::read(wiki.join("wiki-index.json")).unwrap();
+        let legacy = wiki.join(".tantivy");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("meta.json"), "older cache").unwrap();
 
         let idx = WikiSearchIndex::open(root).unwrap();
-        let results = idx.search("authentication", false, 10).unwrap();
-
+        assert!(wiki.join(".tantivy-v7/meta.json").is_file());
+        let results = idx.search("flows and tokens", true, 10).unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].article_id, "existing-article");
+        assert_eq!(results[0].article_id, article.id);
+        idx.upsert(article, "replacement").unwrap();
+        drop(idx);
+        let idx = WikiSearchIndex::open(root).unwrap();
+        assert_eq!(idx.search("replacement", false, 10).unwrap().len(), 1);
+        idx.remove(&article.id).unwrap();
+
+        assert_eq!(fs::read(legacy.join("meta.json")).unwrap(), b"older cache");
+        assert_eq!(fs::read(wiki.join(&article.path)).unwrap(), markdown);
+        assert_eq!(fs::read(wiki.join("wiki-index.json")).unwrap(), metadata);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_must_not_follow_a_link_to_the_legacy_index() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_wiki(root);
+        let legacy = root.join(".repolens/wiki/.tantivy");
+        fs::create_dir(&legacy).unwrap();
+        let cache = tantivy_dir(root).unwrap();
+        std::os::unix::fs::symlink(&legacy, &cache).unwrap();
+        assert!(WikiSearchIndex::open(root).is_err());
+        assert!(cache.is_symlink());
+        assert_eq!(fs::read_dir(legacy).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn unreadable_cache_is_preserved_and_rebuilt_from_wiki() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_wiki(root);
+        let cache = tantivy_dir(root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        fs::write(cache.join("meta.json"), "invalid").unwrap();
+        fs::write(cache.join("keep.txt"), "unrelated").unwrap();
+        let idx = WikiSearchIndex::open(root).unwrap();
+        assert_eq!(idx.search("tokens", false, 10).unwrap().len(), 1);
+        assert!(fs::read_dir(cache.parent().unwrap()).unwrap().any(|entry| {
+            fs::read(entry.unwrap().path().join("keep.txt"))
+                .ok()
+                .as_deref()
+                == Some(b"unrelated")
+        }));
+    }
+
+    #[test]
+    fn failed_rebuild_does_not_publish_an_empty_cache() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let wiki = root.join(".repolens/wiki");
+        fs::create_dir_all(&wiki).unwrap();
+        fs::write(wiki.join("wiki-index.json"), "invalid").unwrap();
+        assert!(WikiSearchIndex::open(root).is_err());
+        assert!(!tantivy_dir(root).unwrap().exists());
+
+        let index = write_wiki(root);
+        let article = wiki.join(&index.articles[0].path);
+        fs::remove_file(&article).unwrap();
+        assert!(WikiSearchIndex::open(root).is_err());
+        assert!(!tantivy_dir(root).unwrap().exists());
+
+        write_wiki(root);
+        let idx = WikiSearchIndex::open(root).unwrap();
+        fs::remove_file(&article).unwrap();
+        assert!(idx.rebuild(&index, root).is_err());
+        drop(idx);
+        let reopened = WikiSearchIndex::open(root).unwrap();
+        assert_eq!(reopened.search("tokens", false, 10).unwrap().len(), 1);
     }
 }

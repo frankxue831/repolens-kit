@@ -52,7 +52,7 @@ rmcp = { version = "1.3", features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 schemars = "1"
 petgraph = "0.6"
-tantivy = "0.22"
+tantivy = "0.27"
 # Pinned to 0.8: FileExt::lock_exclusive() is non-deprecated here. 0.9+ deprecates
 # the trait methods and would break `-D warnings`. Bump only with an API migration.
 fs4 = { version = "0.8", features = ["sync"] }
