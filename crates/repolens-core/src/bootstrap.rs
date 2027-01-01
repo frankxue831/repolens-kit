@@ -55,7 +55,7 @@ pub fn load_bootstrap_config(path: impl AsRef<Path>) -> Result<BootstrapConfig> 
     let path = path.as_ref();
     let raw =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    let config: BootstrapConfig = serde_yaml::from_str(&raw)
+    let config: BootstrapConfig = yaml_serde::from_str(&raw)
         .with_context(|| format!("failed to parse {}", path.display()))?;
     validate_bootstrap_config(&config)?;
     Ok(config)
@@ -68,7 +68,7 @@ pub fn load_bootstrap_contract_snapshot(
     let path = path.as_ref();
     let raw = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
     let hash_sha256 = hash_bytes_sha256(&raw);
-    let config: BootstrapConfig = serde_yaml::from_slice(&raw)
+    let config: BootstrapConfig = yaml_serde::from_slice(&raw)
         .with_context(|| format!("failed to parse {}", path.display()))?;
     validate_bootstrap_config(&config)?;
     let frozen = freeze_bootstrap_contract(&config)?;
